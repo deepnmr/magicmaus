@@ -45,16 +45,39 @@ from . import structure as st
 # above ~6 it stops firing; 4.5-5.5 is a flat, regression-free plateau.
 SWITCH_MARGIN = 0.05
 
+# Violation budgets tried when the firm edges look unable to describe a dataset,
+# and the held-out explanation rate below which that is suspected.  The gate only
+# controls COST -- SWITCH_MARGIN still decides whether the wider bounds are kept,
+# so setting the gate loosely wastes time but cannot cost accuracy.  Measured
+# across 7 targets: every simulated one clears the gate at k=0 (best held-out
+# 84.5-100%), only the real TNF-alpha data falls below it (66.7-72.8%).
+VIOLATION_LADDER = (1, 2)
+HELDOUT_GATE = 0.80
+
 
 # ---------------------------------------------------------------------------
 # Layer 1: MAUS hard SAT option sets
 # ---------------------------------------------------------------------------
 class _Maus:
-    def __init__(self, methyls, peaks, gem, short_g, long_g, noe_edges, gem_links=None):
+    def __init__(
+        self,
+        methyls,
+        peaks,
+        gem,
+        short_g,
+        long_g,
+        noe_edges,
+        gem_links=None,
+        max_violations=0,
+    ):
         self.methyls = methyls
         self.peaks = peaks
         self.gem, self.short_g, self.long_g = gem, short_g, long_g
         self.noe_edges = noe_edges
+        # one entry per PHYSICAL firm edge — a caller may hand in both directions,
+        # and the violation budget has to count edges, not rows.
+        self.firm = sorted({(min(i, j), max(i, j)) for i, j in noe_edges})
+        self.max_violations = max_violations
         self.gem_links = gem_links or set()
         self.sites_by_type: Dict[str, List[int]] = {}
         for m in methyls:
@@ -96,6 +119,8 @@ class _Maus:
 
         allowed_by_node = by_node(allowed)
         gem_by_node = by_node(self.gem)
+        if self.max_violations:
+            return self._prune_domains_tolerant(allowed_by_node, gem_by_node)
         nbr = {}
         for i, j in self.noe_edges:
             nbr.setdefault(i, []).append((j, allowed_by_node))
@@ -118,6 +143,50 @@ class _Maus:
         for pi in self.domain:
             self.domain[pi] = [g for g in self.domain[pi] if g in dom[pi]]
 
+    def _prune_domains_tolerant(self, allowed_by_node, gem_by_node) -> None:
+        """The same prune when up to `max_violations` firm NOE edges may be wrong.
+
+        Plain arc consistency is unsound then: a methyl unsupported on one firm
+        edge is still viable if that edge is one of the ones allowed to be wrong.
+        What stays sound is counting — a methyl unsupported on MORE than the
+        budget's worth of its own incident firm edges forces more violations than
+        the budget allows, whatever the rest of the map does, so it can go.  HMBC
+        geminal links are never in the budget and prune as before."""
+        noe_nbr, gem_nbr = {}, {}
+        for i, j in self.firm:
+            noe_nbr.setdefault(i, []).append(j)
+            noe_nbr.setdefault(j, []).append(i)
+        for i, j in self.gem_links:
+            gem_nbr.setdefault(i, []).append(j)
+            gem_nbr.setdefault(j, []).append(i)
+        dom = {pi: set(d) for pi, d in self.domain.items()}
+        empty = frozenset()
+        # counting is not an arc property, so re-sweep to a fixpoint instead of
+        # running the arc queue.  Only reached when a budget is actually set.
+        changed = True
+        while changed:
+            changed = False
+            for x, dx in dom.items():
+                drop = set()
+                for gx in dx:
+                    sup = allowed_by_node.get(gx, empty)
+                    if any(
+                        not (gem_by_node.get(gx, empty) & dom[y])
+                        for y in gem_nbr.get(x, ())
+                    ):
+                        drop.add(gx)
+                        continue
+                    unsupported = sum(
+                        1 for y in noe_nbr.get(x, ()) if not (sup & dom[y])
+                    )
+                    if unsupported > self.max_violations:
+                        drop.add(gx)
+                if drop:
+                    dx -= drop
+                    changed = True
+        for pi in self.domain:
+            self.domain[pi] = [g for g in self.domain[pi] if g in dom[pi]]
+
     def _amo(self, clauses, lits):
         """At-most-one: pairwise for small domains, sequential-counter for large
         ones (O(d) clauses + aux vars, so a 130-methyl Leu domain is cheap)."""
@@ -134,18 +203,25 @@ class _Maus:
         if enc.nv > self._top:
             self._top = enc.nv
 
-    def _support(self, clauses, i, j, allowed):
-        """i->gi implies j maps to an allowed partner (both directions)."""
+    def _support(self, clauses, i, j, allowed, relax=None):
+        """i->gi implies j maps to an allowed partner (both directions).
+
+        `relax` is this edge's violation indicator: adding it to every clause
+        turns the constraint into "the edge holds, OR the edge is declared one of
+        the wrong ones" — which a cardinality bound then rations."""
         di, dj = self.domain[i], self.domain[j]
+        extra = [relax] if relax else []
         for gi in di:
             clauses.append(
                 [-self.var[(i, gi)]]
                 + [self.var[(j, gj)] for gj in dj if gj != gi and (gi, gj) in allowed]
+                + extra
             )
         for gj in dj:
             clauses.append(
                 [-self.var[(j, gj)]]
                 + [self.var[(i, gi)] for gi in di if gi != gj and (gi, gj) in allowed]
+                + extra
             )
 
     def _base_clauses(self):
@@ -164,8 +240,23 @@ class _Maus:
         for lits in peaks_of.values():
             self._amo(clauses, lits)
         allowed = self.gem | self.short_g | self.long_g
-        for i, j in self.noe_edges:  # firm NOE on a structural contact
-            self._support(clauses, i, j, allowed)
+        viol = []
+        for i, j in self.firm:  # firm NOE on a structural contact
+            if self.max_violations:
+                self._top += 1
+                viol.append(self._top)
+                self._support(clauses, i, j, allowed, relax=self._top)
+            else:
+                self._support(clauses, i, j, allowed)
+        if viol:  # ... but at most `max_violations` of them may be declared wrong
+            enc = CardEnc.atmost(
+                lits=viol,
+                bound=self.max_violations,
+                top_id=self._top,
+                encoding=EncType.seqcounter,
+            )
+            clauses.extend(enc.clauses)
+            self._top = max(self._top, enc.nv)
         for i, j in self.gem_links:  # HMBC geminal link -> geminal edge
             self._support(clauses, i, j, self.gem)
         return clauses
@@ -253,6 +344,7 @@ class MagicMaus:
         edge_intensity=None,
         enforce_contacts=True,
         use_plddt=False,
+        max_violations=0,
     ):
         self.methyls = methyls
         self.peaks = peaks
@@ -266,22 +358,31 @@ class MagicMaus:
         # (residue-local, never trap the search, and matter residue-wise).
         self.enforce_contacts = enforce_contacts
         self.gem = gem
+        self.short_g, self.long_g = short_g, long_g
         self.allowed = gem | short_g | long_g
+        # How many firm NOE edges the bounding layer may treat as wrong.  0 is the
+        # classic MAUS: every firm edge holds, and one bad edge prunes the truth.
+        self.max_violations = max_violations
         self.gem_links = gem_links or set()  # HMBC geminal same-residue links
         self.weights = structure_weights(
             methyls, gem, short_g, long_g, use_plddt=use_plddt
         )
-        self.core = _Maus(methyls, peaks, gem, short_g, long_g, noe_edges, gem_links)
+        self.core = _Maus(
+            methyls, peaks, gem, short_g, long_g, noe_edges, gem_links,
+            max_violations=max_violations,
+        )
         self.n_tentative = self.core.n_tentative
+        self.firm = self.core.firm
         self.label_by_index = {m.index: m.label for m in methyls}
         self.noe_nbr: Dict[int, List[int]] = {}
         self._weighted_noe_nbr: Dict[int, List[Tuple[int, float]]] = {}
         for i, j in noe_edges:
             intensity = self.edge_intensity.get((min(i, j), max(i, j)), 1.0)
-            self.noe_nbr.setdefault(i, []).append(j)
-            self.noe_nbr.setdefault(j, []).append(i)
             self._weighted_noe_nbr.setdefault(i, []).append((j, intensity))
             self._weighted_noe_nbr.setdefault(j, []).append((i, intensity))
+        for i, j in self.firm:      # deduplicated: one entry per physical edge
+            self.noe_nbr.setdefault(i, []).append(j)
+            self.noe_nbr.setdefault(j, []).append(i)
         # HMBC geminal links are hard constraints on the *committed* map too, not
         # just on the option sets: the two linked peaks must land on the two
         # geminal methyls of one residue.  Kept separate from noe_nbr because
@@ -295,6 +396,32 @@ class MagicMaus:
 
     def option_sets(self) -> Dict[int, List[int]]:
         return self.core.solve_options()
+
+    def set_violation_budget(self, k) -> None:
+        """Rebuild the bounding layer allowing up to k firm NOE edges to be wrong.
+
+        Option sets grow monotonically with k (the constraints only weaken), so
+        the envelope can only improve -- at the cost of looser bounds for the
+        scored search to work in."""
+        if k == self.max_violations:
+            return
+        self.max_violations = k
+        self.core = _Maus(
+            self.methyls, self.peaks, self.gem, self.short_g, self.long_g,
+            self.noe_edges, self.gem_links, max_violations=k,
+        )
+        self.n_tentative = self.core.n_tentative
+
+    def violations(self, call) -> int:
+        """Firm NOE edges the committed map puts on a non-contact."""
+        return sum(
+            1
+            for i, j in self.firm
+            if call.get(i) is not None
+            and call.get(j) is not None
+            and call[i] != call[j]
+            and (call[i], call[j]) not in self.allowed
+        )
 
     def explained(self, call, rows) -> float:
         """Fraction of ambiguous NOE rows a committed map can account for: some
@@ -364,11 +491,29 @@ class MagicMaus:
                 for b in range(a + 1, len(lits)):
                     clauses.append([-lits[a], -lits[b]])
         if self.enforce_contacts and not drop_contacts:
-            for i, j in self.noe_edges:
+            # with a violation budget the nogood is relaxed by this edge's
+            # indicator, so a seed may already sit on up to `max_violations`
+            # broken firm edges -- the same space the option sets were built in.
+            viol = []
+            for i, j in self.firm:
+                relax = []
+                if self.max_violations:
+                    viol.append(nid)
+                    relax = [nid]
+                    nid += 1
                 for gi in options[i]:
                     for gj in options[j]:
                         if gi != gj and (gi, gj) not in self.allowed:
-                            clauses.append([-var[(i, gi)], -var[(j, gj)]])
+                            clauses.append([-var[(i, gi)], -var[(j, gj)]] + relax)
+            if viol:
+                enc = CardEnc.atmost(
+                    lits=viol,
+                    bound=self.max_violations,
+                    top_id=nid - 1,
+                    encoding=EncType.seqcounter,
+                )
+                clauses.extend(enc.clauses)
+                nid = max(nid, enc.nv + 1)
         if not drop_contacts:
             for i, j in self.gem_links:  # HMBC geminal link -> geminal edge only
                 for gi in options[i]:
@@ -458,7 +603,7 @@ class MagicMaus:
 
     def _noe_ok(self, i, gi, assign, skip=None) -> bool:
         """HMBC geminal links (always) and, when enforce_contacts is on, firm NOE
-        edges at peak i stay satisfied if i->gi."""
+        edges at peak i stay satisfied if i->gi.  The zero-budget fast path."""
         if self.enforce_contacts:
             for j in self.noe_nbr.get(i, ()):
                 if j == skip:
@@ -474,23 +619,60 @@ class MagicMaus:
                 return False
         return True
 
+    def _gem_ok(self, i, gi, assign, skip=None) -> bool:
+        """HMBC geminal links at peak i, which no budget ever excuses."""
+        for j in self.gem_nbr.get(i, ()):
+            if j == skip:
+                continue
+            gj = assign.get(j)
+            if gj is not None and (gi, gj) not in self.gem:
+                return False
+        return True
+
+    def _noe_viol(self, i, gi, assign, skip=None) -> int:
+        """Firm NOE edges at peak i that i->gi would put on a non-contact."""
+        n = 0
+        for j in self.noe_nbr.get(i, ()):
+            if j == skip:
+                continue
+            gj = assign.get(j)
+            if gj is not None and gi != gj and (gi, gj) not in self.allowed:
+                n += 1
+        return n
+
     def _improve(self, assign, options, free, max_passes=8):
         """Feasibility-preserving coordinate ascent: move a peak to a better
-        option, swapping with the peak that holds it so the map stays a bijection
-        and every firm NOE edge stays on a contact."""
+        option, swapping with the peak that holds it so the map stays a bijection.
+
+        Without a violation budget every firm NOE edge must stay on a contact, so
+        a move that breaks one is simply refused.  With a budget the ascent tracks
+        the TOTAL number of broken firm edges and allows any move that keeps it
+        within budget — the same space the option sets were enumerated in, so the
+        search can actually reach the maps those wider bounds admit.  The budget
+        also absorbs a seed that already violates edges (the UNSAT fallback), which
+        the per-move rule alone could never move off."""
         holder: Dict[int, int] = {g: i for i, g in assign.items() if g is not None}
+        cur = self.violations(assign) if self.enforce_contacts else 0
+        budget = max(self.max_violations, cur) if self.enforce_contacts else 0
         for _ in range(max_passes):
             moved = False
             for i in free:
                 gi = assign[i]
                 before_i = self._peak_energy(i, assign)
-                best_b, best_gain = None, 1e-12
+                best_b, best_gain, best_d = None, 1e-12, 0
                 for b in options[i]:
                     if b == gi:
                         continue
                     j = holder.get(b)
+                    d = 0
                     if j is None:
-                        if not self._noe_ok(i, b, assign):
+                        if budget:
+                            if not self._gem_ok(i, b, assign):
+                                continue
+                            d = self._noe_viol(i, b, assign) - self._noe_viol(i, gi, assign)
+                            if cur + d > budget:
+                                continue
+                        elif not self._noe_ok(i, b, assign):
                             continue
                         before = before_i
                         assign[i] = b
@@ -500,7 +682,20 @@ class MagicMaus:
                     else:
                         if gi not in options[j]:
                             continue
-                        if not self._noe_ok(i, b, assign, skip=j) or not self._noe_ok(
+                        if budget:
+                            if not self._gem_ok(i, b, assign, skip=j) or not self._gem_ok(
+                                j, gi, assign, skip=i
+                            ):
+                                continue
+                            d = (
+                                self._noe_viol(i, b, assign, skip=j)
+                                + self._noe_viol(j, gi, assign, skip=i)
+                                - self._noe_viol(i, gi, assign, skip=j)
+                                - self._noe_viol(j, b, assign, skip=i)
+                            )
+                            if cur + d > budget:
+                                continue
+                        elif not self._noe_ok(i, b, assign, skip=j) or not self._noe_ok(
                             j, gi, assign, skip=i
                         ):
                             continue
@@ -512,7 +707,7 @@ class MagicMaus:
                         assign[i], assign[j] = gi, b
                         gain = after - before
                     if gain > best_gain:
-                        best_b, best_gain = b, gain
+                        best_b, best_gain, best_d = b, gain, d
                 if best_b is not None:
                     j = holder.get(best_b)
                     if j is None:
@@ -523,6 +718,7 @@ class MagicMaus:
                         assign[i], assign[j] = best_b, gi
                         holder[best_b] = i
                         holder[gi] = j
+                    cur += best_d
                     moved = True
             if not moved:
                 break
@@ -595,14 +791,10 @@ class MagicMaus:
 
         Returns (call, regime).  `regime` other than 'auto' forces one candidate.
         """
-        train, valid = list(ambiguous[0::2]), list(ambiguous[1::2])
-
-        def enter(name):
-            self.enforce_contacts = not name.startswith("soft")
-            self.set_soft_evidence(train if name.endswith("_amb") else [])
+        valid = list(ambiguous[1::2])
 
         def run(name):
-            enter(name)
+            self.enter_regime(name, ambiguous)
             return self.optimize(options, restarts=restarts, seed=seed)
 
         if regime != "auto":
@@ -616,8 +808,75 @@ class MagicMaus:
             score = self.explained(call, valid)
             if score > floor:
                 floor, best = score, (name, call)
-        enter(best[0])  # leave the engine scoring the way the winner scored
+        self.enter_regime(best[0], ambiguous)   # score the way the winner scored
         return best[1], best[0]
+
+    def bound_and_commit(
+        self,
+        ambiguous=(),
+        *,
+        regime="auto",
+        restarts=None,
+        seed=0,
+        ladder=(),
+        gate=HELDOUT_GATE,
+    ):
+        """Bound, commit, and — only when the bounds look wrong — widen and retry.
+
+        MAUS's never-exclude guarantee is conditional: it holds while every firm
+        NOE edge is correct.  On real spectra some are not (TNF-alpha's true
+        assignment breaks 4 of its 44), and a wrong edge prunes the truth out of
+        the option sets, where no amount of scoring can get it back.  A violation
+        budget k lets the bounding layer treat up to k firm edges as wrong, which
+        restores the envelope — on TNF-alpha, truth-in-option-set 98.8% -> 100% at
+        k=1 — but the wider bounds are also a harder search and, on data whose
+        edges are fine, strictly worse.
+
+        Climbing it automatically (pass `ladder=VIOLATION_LADDER`) is therefore
+        OFF by default, and the measurement is why.  Over 7 targets x 6 noise
+        draws the ladder fires 4 times: +43.5 and +47.1 points on real TNF-alpha,
+        but -12.7 on REC2 and -5.8 on TNF-alpha at another ascent seed.  Mean
+        +1.7, worst case -12.7 -- and the two TNF-alpha outcomes differ only in
+        the multistart seed, on identical data, so no gate can separate the good
+        fires from the bad.  The held-out rate is also not comparable across
+        budgets without a complexity penalty: a wider option set explains more
+        rows partly by being freer.  Set the budget deliberately
+        (`max_violations=1`) when the envelope is what you need; that is
+        reproducible, and on real TNF-alpha it takes truth-in-option-set from
+        98.8% to 100%.
+
+        Returns (call, options, regime, k)."""
+        options = self.option_sets()
+        call, picked = self.commit(
+            options, ambiguous, regime=regime, restarts=restarts, seed=seed
+        )
+        valid = list(ambiguous[1::2])
+        best = (call, options, picked, self.max_violations)
+        if regime != "auto" or not valid or self.max_violations:
+            return best                      # forced budget or regime: no ladder
+        floor = self.explained(call, valid)
+        if floor >= gate:
+            return best                      # the firm edges describe this data
+        floor += SWITCH_MARGIN
+        for k in ladder:
+            self.set_violation_budget(k)
+            opts = self.option_sets()
+            c, p = self.commit(
+                opts, ambiguous, regime=regime, restarts=restarts, seed=seed
+            )
+            score = self.explained(c, valid)
+            if score > floor:
+                floor, best = score, (c, opts, p, k)
+        self.set_violation_budget(best[3])
+        self.enter_regime(best[2], ambiguous)
+        return best
+
+    def enter_regime(self, name, ambiguous=()) -> None:
+        """Put the engine in one regime's scoring state: firm edges held hard or
+        only rewarded, and the even half of the ambiguous rows in or out of the
+        score.  The odd half is never touched -- it is the held-out set."""
+        self.enforce_contacts = not name.startswith("soft")
+        self.set_soft_evidence(list(ambiguous[0::2]) if name.endswith("_amb") else [])
 
     def confidence(self, peak_index, chosen, options) -> Tuple[str, float]:
         """Tier the committed call by its local NOE-score margin over the best
@@ -722,6 +981,8 @@ def assign(
     tol_c=0.10,
     labeling="A;I;L;M;T;V",
     regime="auto",
+    max_violations=0,
+    auto_violations=False,
     restarts=None,
     seed=0,
     use_plddt=False,
@@ -748,6 +1009,15 @@ def assign(
                 far to trust the firm edges during the scored ascent — see
                 MagicMaus.commit.  Force one of hard / soft / hard_amb / soft_amb
                 to ablate that choice.
+    max_violations : how many firm NOE edges the BOUNDING layer may treat as
+                wrong.  0 (default) is classic MAUS — every firm edge holds, so
+                one bad edge prunes the truth.  Raising it restores the envelope
+                on data whose firm edges are not all right (on real TNF-alpha
+                k=1 takes truth-in-option-set from 98.8% back to 100%) at the
+                cost of wider option sets for the scored search to work in.
+    auto_violations : let the held-out rows raise the budget on their own.  Off
+                by default — it wins big on real data and loses on others, with
+                the outcome set by the ascent seed; see MagicMaus.bound_and_commit.
     """
     lab = pk.parse_labeling(labeling)
     methyls = st.parse_structure(Path(structure).read_text().splitlines(), lab)
@@ -782,11 +1052,13 @@ def assign(
         gem_links,
         edge_intensity=edge_intensity,
         use_plddt=use_plddt,
+        max_violations=max_violations,
     )
-    options = eng.option_sets()
-    chosen, picked = eng.commit(
-        options, amb, regime=regime, restarts=restarts, seed=seed
+    chosen, options, picked, budget = eng.bound_and_commit(
+        amb, regime=regime, restarts=restarts, seed=seed,
+        ladder=VIOLATION_LADDER if auto_violations else (),
     )
+    n_viol = eng.violations(chosen)
     return Result(
         eng,
         chosen,
@@ -795,6 +1067,8 @@ def assign(
             "noe": nstat,
             "hmbc": hstat,
             "regime": picked,
+            "max_violations": budget,
+            "call_violations": n_viol,
             "G": {
                 "gem": len(gem) // 2,
                 "short": len(short_g) // 2,

@@ -79,12 +79,12 @@ shipped `auto`. Seeds 4 and 5 were **not** in the margin sweep.
 
 | seed | 0 | 1 | 2 | 3 | 4 | 5 | mean |
 |---|---|---|---|---|---|---|---|
-| always hard | 70.2 | 70.7 | 77.4 | 70.5 | 77.9 | 74.9 | 73.60 |
-| **auto** | **76.3** | **72.3** | **79.8** | **73.0** | 77.9 | **75.3** | **75.77** |
+| always hard | 71.4 | 69.0 | 77.2 | 67.1 | 76.4 | 74.0 | 72.53 |
+| **auto** | **76.2** | **70.7** | **80.3** | **68.5** | 76.4 | **79.8** | **75.32** |
 
-+2.17 mean, no seed worse, worst single dataset −1.5 (rec2, seed 5). The gains
-are concentrated where the hard layer is wrong: real TNF-α +35.2 and +11.8 on two
-of six draws, MBP +11.4 and +6.3.
++2.80 mean, no seed worse, worst single dataset −1.5 (rec2, seed 5). The gains
+are concentrated where the hard layer is wrong: real TNF-α +27.0 and +37.7 on two
+of six draws, MBP +11.4 and +9.4, IL2 +6.8 and +22.0.
 
 The regime actually chosen is `hard` on 34 of the 42 (target, seed) cells — the
 selector is quiet by construction and speaks only when the evidence is loud.
@@ -104,12 +104,47 @@ selector is quiet by construction and speaks only when the evidence is loud.
   always helps the simulated targets (hnh +8.8, il2 +6.8) but costs real TNF-α
   9.5 points. It has to be selected, not assumed.
 
+## Violation-tolerant bounds (the follow-up)
+
+The regime selection repairs the *trap* the wrong firm edges set for the ascent.
+It cannot repair the *pruning* they already did — that damage is in the option
+sets. So the bounding layer got a budget: each firm edge carries a violation
+indicator that relaxes its support clauses, a cardinality bound rations them, and
+arc consistency drops a methyl only when it is unsupported on more than the
+budget's worth of its own incident firm edges (counting is sound where plain arc
+consistency is not). The scored ascent tracks the total number of broken edges
+against the same budget. `python heldout_experiment.py budget` reproduces:
+
+| target | K | build | mean options/peak | envelope | best regime → acc |
+|---|---|---|---|---|---|
+| TNF-α (real) | 0 | 0.98 s | 19.0 | **98.8 %** | soft_amb → 57.6 % |
+| TNF-α (real) | 1 | 1.80 s | 24.2 | **100.0 %** | hard_amb → 15.3 % |
+| TNF-α (real) | 2 | 2.01 s | 25.6 | **100.0 %** | soft_amb → 62.4 % |
+| ubq (sim) | 0 | 0.01 s | 2.4 | 100.0 % | hard → 100.0 % |
+| ubq (sim) | 2 | 0.02 s | 3.4 | 100.0 % | hard → 95.3 % |
+
+The budget does what it was built for and only that: on the one dataset whose
+firm edges are provably wrong, K=1 restores never-exclude. Every simulated target
+already sits at 100 % envelope with K=0, so there the wider bounds are pure cost
+— and the cost is steep where domains are wide (MBP 2.9 → 12.5 → 35.7 s build,
+mean options 12.3 → 27.4; REC2 32.4 → 83.6 options).
+
+**Raising it automatically was measured and left off.** `--auto-violations` opens
+the ladder when the best K=0 commit explains less than 80 % of the held-out rows,
+and keeps a wider K only on the usual margin. Across 7 targets × 6 draws it fires
+4 times: **+43.5** and **+47.1** on real TNF-α, **−12.7** on REC2 and **−5.8** on
+TNF-α at a different ascent seed. Mean +1.7, worst −12.7. The two TNF-α outcomes
+are the same data and differ only in the multistart seed, so no gate can separate
+the good fires from the bad; and the held-out rate is not comparable across
+budgets without a complexity penalty, because a wider option set explains more
+rows partly by being freer. It fails the no-regression bar the regime selector was
+held to, so it ships opt-in and documented, not on.
+
 ## Still open
 
-The oracle over the four regimes is 77.7 vs the shipped 75.4 on the sweep set,
+The oracle over the four regimes is 77.7 vs the shipped 75.3 on the sweep set,
 and the oracle over every restart of every regime is 81.4, so the selection rule
-leaves real headroom. And on real TNF-α, MAGIC's un-pruned search (67.1)
-still beats magicmaus (57.6): the regime selection repairs the *trap* the wrong
-firm edges set for the ascent, but not the *pruning* they already did to the
-option sets. A violation-tolerant MAUS layer (option sets under "at most k firm
-edges violated") is the obvious next step and is not implemented here.
+leaves real headroom. On real TNF-α, MAGIC's un-pruned search (67.1) still beats
+magicmaus (57.6) at the default budget. Calibrating the held-out rate so scores
+from different budgets are comparable — a complexity penalty in option-set size —
+is what the automatic ladder would need to become trustworthy.

@@ -167,13 +167,52 @@ Across 6 noise draws × 7 targets, against always enforcing:
 
 | | hard (ablation) | auto |
 |---|---|---|
-| mean residue-wise | 73.6 | **75.8** |
+| mean residue-wise | 72.5 | **75.3** |
 | worst change on any dataset | – | −1.5 |
 | seeds where the mean got worse | – | 0/6 |
 
 The gains are concentrated exactly where the hard layer is wrong: real TNF-α
-(+35.2 and +11.8 on two of six draws) and MBP (+11.4, +6.3). Ablate with
-`--regime hard|soft|hard_amb|soft_amb` on `compare_all.py` or `python -m mm assign`.
+(+27.0 and +37.7 on two of six draws), MBP (+11.4, +9.4) and IL2 (+6.8, +22.0).
+Ablate with `--regime hard|soft|hard_amb|soft_amb` on `compare_all.py` or
+`python -m mm assign`.
+
+## Violation-tolerant bounds
+
+The never-exclude guarantee has fine print: it holds **while every firm NOE edge
+is correct**. On real data some are not — TNF-α's true assignment breaks 4 of its
+44 — and a wrong edge prunes the truth out of the option sets, where no amount of
+scoring can recover it.
+
+`--max-violations K` lets the bounding layer treat up to K firm edges as wrong.
+Each edge gets a violation indicator that relaxes its support clauses, and a
+cardinality bound rations them; arc consistency correspondingly drops a methyl
+only when it is unsupported on *more* than K of its own incident firm edges
+(counting is sound where plain arc consistency is not). The scored ascent is held
+to the same budget, tracking the total number of broken edges rather than
+refusing every one.
+
+What it buys and costs, real TNF-α, seed 0:
+
+| K | build | mean options/peak | envelope | single call |
+|---|---|---|---|---|
+| 0 (default) | 0.98 s | 19.0 | 98.8 % (1 truth pruned) | **57.6 %** |
+| 1 | 1.80 s | 24.2 | **100.0 %** | 15.3 % |
+| 2 | 2.01 s | 25.6 | **100.0 %** | 62.4 % |
+
+So the budget repairs **MAUS's product** (the option-set envelope), not MAGIC's.
+Raise it when the option sets are the deliverable and the data are real; leave it
+at 0 when the single call is. On the simulated targets the envelope is already
+100 % at K=0, so there is nothing to repair and the wider bounds only cost —
+build time grows fast where domains are wide (MBP 2.9 → 12.5 → 35.7 s, mean
+options 12.3 → 27.4). Reproduce with `python heldout_experiment.py budget`.
+
+**Why the budget is not raised automatically.** `--auto-violations` exists and
+uses the same held-out comparison, but it is **off by default**: across 7 targets
+× 6 noise draws it fires 4 times for +43.5 and +47.1 points on real TNF-α and
+−12.7 on REC2, −5.8 on TNF-α at another ascent seed. The two TNF-α outcomes come
+from identical data and differ only in the multistart seed, so no gate separates
+the good fires from the bad; and a held-out rate is not comparable across budgets
+without a complexity penalty, since wider bounds explain more rows by being freer.
 
 **Recorded negative result:** applying the same held-out criterion one level
 deeper — picking among the multistart's individual restarts instead of the best
@@ -186,7 +225,8 @@ it is only informative at the coarse regime level.
 ```
 mm/structure.py  mmCIF/PDB parse, multimer chain images, distance-classified graph
 mm/peaks.py      HMQC + 3D (C2,C1,H1) parsing and frequency matching
-mm/engine.py     MAUS SAT option-sets  +  MAGIC 1/r⁶ scored commitment
+mm/engine.py     MAUS SAT option-sets (optionally violation-tolerant)
+                 + MAGIC 1/r⁶ scored commitment
                  + held-out ambiguous-row selection of the enforcement regime
 mm/simulate.py   BMRB / shift-table → noisy peak lists (N(0,σ)) + truth key
 mm/__main__.py   `assign` / `simulate` CLI
