@@ -212,7 +212,33 @@ every simulated target. magicmaus committed a single answer for every peak while
 preserving that **100%** envelope, and was the most accurate of the three on every
 target whose bounds it could enumerate tightly: **56.5–100%** residue-wise, a
 perfect 43/43 on ubiquitin and **60.9%** on MBP — beating full-space scoring on
-seven of eight targets and the constraint-forced baseline on all eight. This comes
+seven of eight targets and the constraint-forced baseline on all eight. The
+MAUS→MAGIC column isolates where that advantage lives: fixing the residue-decisive
+peaks — those MAUS narrows to a single residue — as anchors and then scoring the
+rest over the full space recovers most of the gain (REC2 1.6→60.3, REC3 0.0→42.4,
+ubiquitin 79.1→95.3, mean 34.2→53.0) and on HNH the anchors alone (39 of 57 peaks
+residue-decisive) even overtake magicmaus, 98.2% vs 86.0%. It still trails magicmaus
+on the mean (53.0% vs 60.6%) and fails outright on IL-2, where eight anchors in a
+42-Leu degenerate network steer the free full-space search into a worse basin than
+no anchors at all (22.0% vs MAGIC's 54.2%): once the anchors are set the rest still
+roam the full domains, so a few residue-decisive pins can mislead as easily as
+guide. Where the network forces no residue-decisive collapse (MSG, TNF-α, and the
+sparse 5 Å regime of Table 4) MAUS→MAGIC reduces exactly to plain MAGIC. The lesson
+is that MAUS's value is not only the residues it pins outright but the *narrowed*
+bounds it keeps on every remaining peak, which magicmaus scores within and this
+anchor-only variant discards. Running the two engines in the *reverse* order
+(MAGIC→MAUS) shows that order interacts with NOE density. At 8 Å, letting MAGIC lead
+and having MAUS keep only its feasible, structure-consistent calls reaches 59.1% on
+the mean — above MAUS→MAGIC (53.0%), essentially matching magicmaus (60.6%), and
+repairing IL-2 outright (22.0→62.7%) because MAGIC's dense calls are mostly right and
+MAUS merely discards the few that break a contact. At 5 Å the ordering inverts: MAGIC
+now commits confidently *wrong* calls in a near-flat landscape, and anchoring 20–41 of
+them per target drags MAGIC→MAUS to 26.3% on the mean — below plain MAGIC (MBP
+26.6→10.4, MSG 27.6→8.2) — exactly where MAUS→MAGIC's reluctance to anchor keeps it
+safe. Neither ordering beats the joint magicmaus at either cutoff (60.6% / 33.2%):
+committing one engine's calls before the other scores locks in whichever engine leads
+with its mistakes, which is what scoring *within* the constraint bounds — rather than
+sequentially — avoids. The magicmaus accuracy itself comes
 from the multistart search: on a simulated intensity network built from the true
 structure the NOE objective's global optimum is the truth (a truth-seeded ascent
 scores ~100% on ubiquitin), and the diverse-seed multistart reaches it inside the
@@ -298,22 +324,30 @@ scored against a predicted fold, its optimum no longer sits exactly at the truth
 ignored) on seven structure-simulated targets plus one real-experimental multimer
 (TNF-α), all engines scored on the same 1/r^6^ intensity NOESY. MAGIC = full-space
 scoring; MAUS = constraint layer forced to commit a single residue (it cannot rank
-within an option set); magicmaus = base configuration (HMQC + 3D NOESY + 3D HMBC);
+within an option set); MAUS→MAGIC = fix the peaks whose MAUS option set is
+residue-decisive (every option is the same residue, a geminal pair allowed) as
+anchors, then MAGIC-score the rest over the full space; MAGIC→MAUS = the reverse
+order — MAGIC commits first, its feasible and strictly score-preferred calls are
+kept as anchors in descending-confidence order while the hard-NOE problem stays
+jointly satisfiable (conflicting ones discarded), then the MAUS-bounded scored
+commit resolves the rest; magicmaus =
+base configuration (HMQC + 3D NOESY + 3D HMBC), MAGIC scored within every peak's MAUS option set;
 +soft = with soft-ambiguous evidence; methyl = magicmaus base at the atom-exact
 level; Envelope = fraction of peaks whose MAUS option set contains the true residue
 (never-exclude). MSG† uses the arc-consistency-pruned bounds (exact enumeration
 intractable at 257 methyls); TNF-α‡ is the real-experimental, only multimeric target.
 
-| Target | BMRB / PDB | Labeling | Methyls | MAGIC | MAUS | magicmaus | +soft | methyl | Envelope |
-|---|---|---|---:|---:|---:|---:|---:|---:|---:|
-| Ubiquitin | 6457 / 1UBQ | AILMTV | 43 | 79.1% | 72.1% | **100.0%** | 100.0% | 95.3% | 100% |
-| IL-2 | 28104 / 1M47 | ILV | 59 | 54.2% | 39.0% | **64.4%** | 86.4% | 57.6% | 100% |
-| HNH (Cas9) | 27949 / 6O56 | AILTV | 57 | 54.4% | 84.2% | **86.0%** | 93.0% | 80.7% | 100% |
-| REC2 (Cas9) | 28105 / 4CMP | ILV | 63 | 1.6% | 54.0% | **71.4%** | 58.7% | 68.3% | 100% |
-| REC3 (Cas9) | 28110 / 4ZT0 | ILV | 85 | 0.0% | 41.2% | **56.5%** | 51.8% | 50.6% | 100% |
-| MBP | 7114 / 1ANF | AILMTV | 192 | 34.4% | 35.4% | **60.9%** | 64.6% | 56.8% | 100% |
-| MSG† | SI / 1D8C | ILV | 257 | **30.0%** | 2.3% | 14.8% | 17.9% | 13.6% | 100% |
-| TNF-α‡ | real / AF3 trimer | AILTV | 85 | 20.0% | 10.6% | **30.6%** | 28.2% | 24.7% | 96.5% |
+| Target | BMRB / PDB | Labeling | Methyls | MAGIC | MAUS | MAUS→MAGIC | MAGIC→MAUS | magicmaus | +soft | methyl | Envelope |
+|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Ubiquitin | 6457 / 1UBQ | AILMTV | 43 | 79.1% | 72.1% | 95.3% | 83.7% | **100.0%** | 100.0% | 95.3% | 100% |
+| IL-2 | 28104 / 1M47 | ILV | 59 | 54.2% | 39.0% | 22.0% | 62.7% | **64.4%** | 86.4% | 57.6% | 100% |
+| HNH (Cas9) | 27949 / 6O56 | AILTV | 57 | 54.4% | 84.2% | 98.2% | 87.7% | **86.0%** | 93.0% | 80.7% | 100% |
+| REC2 (Cas9) | 28105 / 4CMP | ILV | 63 | 1.6% | 54.0% | 60.3% | 60.3% | **71.4%** | 58.7% | 68.3% | 100% |
+| REC3 (Cas9) | 28110 / 4ZT0 | ILV | 85 | 0.0% | 41.2% | 42.4% | 64.7% | **56.5%** | 51.8% | 50.6% | 100% |
+| MBP | 7114 / 1ANF | AILMTV | 192 | 34.4% | 35.4% | 55.7% | 64.6% | **60.9%** | 64.6% | 56.8% | 100% |
+| MSG† | SI / 1D8C | ILV | 257 | **30.0%** | 2.3% | 30.0% | 28.0% | 14.8% | 17.9% | 13.6% | 100% |
+| TNF-α‡ | real / AF3 trimer | AILTV | 85 | 20.0% | 10.6% | 20.0% | 21.2% | **30.6%** | 28.2% | 24.7% | 96.5% |
+| *mean* | | | | 34.2% | 42.4% | 53.0% | 59.1% | 60.6% | | | |
 
 †MSG methyl shifts are digitised from the reference assignment table of Pritišanac
 *et al.* (2019); its exact option-set enumeration is intractable, so the bounds are
@@ -359,6 +393,54 @@ totals of Table 2 exceed these. A dash marks a methyl absent from the labeling.
 | MSG | 22% (9/41) | 10% (7/67) | 14% (9/66) | 7% (3/42) | 17% (7/41) | — | — | — |
 | TNF-α | 75% (6/8) | 17% (3/18) | 17% (3/18) | 8% (1/13) | 31% (4/13) | 33% (4/12) | 0% (0/3) | — |
 
+**NOE density sets the advantage (cutoff sensitivity).** The synthesis pays off
+only when the bounding step has enough firm NOEs to tighten the option sets.
+Re-simulating each network at a **5 Å** cutoff — retaining only the closest
+methyl–methyl contacts, roughly a third as many firm edges (e.g. ubiquitin
+141→40) — probes that dependence (Table 4). Where the tighter network stays
+informative magicmaus still leads (ubiquitin 88.4%, HNH 56.1%, and the real
+TNF-α 30.6%, unchanged as its peak list is fixed), but on the Leu-saturated REC2
+all three engines collapse to 0% (no peak's residue is pinned, though the truth
+is retained — envelope 100%), and on the largest targets magicmaus falls *below*
+full-space scoring (MBP 18.8% vs 26.6%, MSG 15.2% vs 27.6%): once the bounds are
+too loose, scoring within them is no better than scoring over the whole space.
+The mean over the eight targets is essentially a tie (magicmaus 33.2% vs MAGIC
+29.9%), against a decisive lead at 8 Å (Table 1). The never-exclude envelope is
+unchanged — it is cutoff-independent for structure-consistent data. At 5 Å the
+large targets also become intractable to enumerate exactly, since the sparse
+network prunes little, so MBP and MSG use the looser arc-consistency bounds. We
+therefore benchmark at 8 Å, the standard methyl–methyl NOE range (the structure
+graph here uses 6/10 Å cutoffs); 5 Å models only the very closest contacts and
+understates the observable network. The lesson is mechanistic: magicmaus's gain
+is the *pruning-then-score* coupling, and it scales with NOE density — a dense
+network (8 Å) gives a large lead, a sparse one (5 Å) erodes it to parity.
+
+**Table 4.** Residue-wise accuracy at a tight 5 Å simulated-NOE cutoff (compare
+Table 1 at 8 Å), showing the advantage is density-dependent. Firm-edge counts
+fall ~2–3×; magicmaus leads only where the network stays informative, ties or
+trails full-space scoring on the sparse/large targets, and all three engines
+collapse on the Leu-saturated REC2. TNF-α (real, fixed peak list) is
+cutoff-independent. The envelope is unchanged. MAUS→MAGIC (residue-decisive-anchor
+variant, defined in Table 1) is near-identical to MAGIC here: the sparse 5 Å network
+collapses almost no option set to a single residue (0–2 anchors per target), so the
+anchor step contributes nothing and it trails magicmaus, whose gain comes from the
+*narrowed* multi-residue option sets it keeps and scores within. The reverse order,
+MAGIC→MAUS, does the opposite here: it anchors 20–41 confident MAGIC calls per target,
+but at 5 Å those calls are unreliable, so it falls to 26.3% on the mean — below even
+plain MAGIC — the mirror image of its near-magicmaus showing at 8 Å (Table 1).
+
+| Target | Methyls | firm NOEs | MAGIC | MAUS | MAUS→MAGIC | MAGIC→MAUS | magicmaus | Envelope |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| Ubiquitin | 43 | 40 | 72.1% | 23.3% | 72.1% | 65.1% | 88.4% | 100% |
+| IL-2 | 59 | 39 | 50.8% | 10.2% | 50.8% | 40.7% | 50.8% | 100% |
+| HNH | 57 | 44 | 42.1% | 22.8% | 52.6% | 64.9% | 56.1% | 100% |
+| REC2 | 63 | 37 | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% | 100% |
+| REC3 | 85 | 31 | 0.0% | 0.0% | 0.0% | 0.0% | 5.9% | 100% |
+| MBP | 192 | 53 | 26.6% | 4.2% | 26.6% | 10.4% | 18.8% | 100% |
+| MSG | 257 | 23 | 27.6% | 1.9% | 27.6% | 8.2% | 15.2% | 100% |
+| TNF-α (real) | 85 | 44 | 20.0% | 10.6% | 20.0% | 21.2% | 30.6% | 96.5% |
+| **mean** | | | 29.9% | 9.1% | 31.2% | 26.3% | 33.2% | — |
+
 ## 4 Conclusion
 
 magicmaus shows that constraint satisfaction and scoring are not competing solutions
@@ -376,9 +458,13 @@ method: at scale (malate synthase G, 257 methyls) the exact bounds become intrac
 and, over the loose fallback, a sparse network leaves the synthesis below plain
 scoring; and on real spectra scored against a *predicted* fold, the never-exclude
 guarantee — not the committed call — is what survives a structure the data
-contradict (a 96.5%, not 100%, envelope on TNF-α). The two clean-room parent
-implementations and magicmaus are released together to support reuse and further
-hybridization.
+contradict (a 96.5%, not 100%, envelope on TNF-α). Both are facets of one
+dependence the cutoff analysis makes explicit (Table 4): the advantage is the
+pruning-then-score coupling and scales with NOE density — decisive on a dense
+network (8 Å) but eroding to a tie, and on the largest targets a deficit, once
+the network is thinned to only its closest contacts (5 Å). The two clean-room
+parent implementations and magicmaus are released together to support reuse and
+further hybridization.
 
 ## Acknowledgements
 

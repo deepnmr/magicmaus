@@ -39,6 +39,7 @@ class Methyl:
     atom: str           # methyl carbon atom name
     geminal_atom: str   # partner methyl atom name, or '' if none
     images: Tuple[Coord, ...]  # one coordinate per subunit (>=1); [0] is reference
+    plddt: float = 0.0  # AlphaFold per-atom confidence (B-factor col); 0 if unknown
 
     @property
     def coord(self) -> Coord:
@@ -74,8 +75,12 @@ def _coords_from_pdb(lines):
             continue
         chains.add(line[21])
         atom = line[12:16].strip()
+        try:
+            bfac = float(line[60:66])
+        except ValueError:
+            bfac = 0.0
         coords.setdefault((THREE_TO_ONE[resn], resi), {}).setdefault(atom, []).append(
-            (float(line[30:38]), float(line[38:46]), float(line[46:54])))
+            (float(line[30:38]), float(line[38:46]), float(line[46:54]), bfac))
     return coords, chains
 
 
@@ -120,10 +125,14 @@ def _coords_from_cif(lines):
                             if resi is not None:
                                 atom = g('label_atom_id') or g('auth_atom_id')
                                 chains.add(g('auth_asym_id') or g('label_asym_id'))
+                                try:
+                                    bfac = float(g('B_iso_or_equiv') or 0.0)
+                                except (TypeError, ValueError):
+                                    bfac = 0.0
                                 coords.setdefault((THREE_TO_ONE[resn], resi), {}) \
                                     .setdefault(atom, []).append(
                                         (float(g('Cartn_x')), float(g('Cartn_y')),
-                                         float(g('Cartn_z'))))
+                                         float(g('Cartn_z')), bfac))
                 s = next(it, '').strip()
             in_loop = False
     return coords, chains
@@ -152,12 +161,14 @@ def parse_structure(lines, labeling: Dict[str, List[Tuple[str, Optional[str]]]])
         for atom, gem in labeling.get(one, []):
             if atom not in coords[(one, resi)]:
                 continue
-            imgs = tuple(coords[(one, resi)][atom])   # one per chain, reference first
+            recs = coords[(one, resi)][atom]           # (x,y,z,bfac) per chain, ref first
+            imgs = tuple((x, y, z) for (x, y, z, _b) in recs)
+            plddt = recs[0][3]                         # reference-image confidence
             methyls.append(Methyl(
                 index=len(methyls),
                 label=f'{one}{resi}{atom}',
                 res_type=one, res_num=resi, atom=atom,
-                geminal_atom=gem or '', images=imgs))
+                geminal_atom=gem or '', images=imgs, plddt=plddt))
     if len(chains) > 1 and methyls and max(len(m.images) for m in methyls) < 2:
         import sys
         print(f'warning: {len(chains)} chains present but no methyl collapsed to '
@@ -167,10 +178,28 @@ def parse_structure(lines, labeling: Dict[str, List[Tuple[str, Optional[str]]]])
     return methyls
 
 
-def build_structure_graph(methyls: List[Methyl], short_cut: float, long_cut: float):
+def _plddt_slack(m: Methyl, plddt_slack: float) -> float:
+    """Distance tolerance (A) for a methyl from its AlphaFold confidence: a
+    low-pLDDT atom's coordinate is uncertain, so its contact band is widened by
+    up to `plddt_slack` A as pLDDT falls from 100 to 0.  pLDDT<=0 (unknown/not an
+    AF model) contributes no slack — the feature is inert unless enabled and fed
+    real confidence."""
+    if plddt_slack <= 0 or m.plddt <= 0:
+        return 0.0
+    return plddt_slack * (1.0 - min(m.plddt, 100.0) / 100.0)
+
+
+def build_structure_graph(methyls: List[Methyl], short_cut: float, long_cut: float,
+                          plddt_slack: float = 0.0):
     """Return three symmetric edge-index sets: geminal / short (<short_cut) /
     long (<=long_cut).  Distances are min-over-images so inter-subunit contacts
-    of a homo-oligomer are included."""
+    of a homo-oligomer are included.
+
+    With `plddt_slack`>0 the long (allowed-contact) cutoff for a pair is widened
+    by each methyl's pLDDT-derived slack, so a true NOE contact whose AlphaFold
+    coordinates are uncertain is not wrongly classified as non-contact and made
+    to prune the truth (protects MAUS's never-exclude guarantee on a predicted
+    structure)."""
     gem, short, long = set(), set(), set()
     for a, b in combinations(methyls, 2):
         same_res = a.res_num == b.res_num and a.res_type == b.res_type
@@ -178,8 +207,9 @@ def build_structure_graph(methyls: List[Methyl], short_cut: float, long_cut: flo
             gem.add((a.index, b.index)); gem.add((b.index, a.index))
             continue
         d = min_dist(a, b)
+        eff_long = long_cut + _plddt_slack(a, plddt_slack) + _plddt_slack(b, plddt_slack)
         if d < short_cut:
             short.add((a.index, b.index)); short.add((b.index, a.index))
-        elif d <= long_cut:
+        elif d <= eff_long:
             long.add((a.index, b.index)); long.add((b.index, a.index))
     return gem, short, long

@@ -69,7 +69,7 @@ def pdb_to_cif(pdb_path: Path, cif_path: Path) -> None:
     cif_path.write_text(header + '\n'.join(rows) + '\n')
 
 
-def run(seed: int, only=None, skip=()):
+def run(seed: int, only=None, skip=(), noe_cut=8.0, regime='auto'):
     results = []
     todo = [e for e in EXAMPLES if (not only or e[0] in only) and e[0] not in skip]
     with tempfile.TemporaryDirectory() as tmp:
@@ -86,15 +86,17 @@ def run(seed: int, only=None, skip=()):
             if src.get('real'):                      # real experimental peak lists
                 c = three_way(str(cif), str(EX / name / src['hmqc']),
                               str(EX / name / src['noesy']), str(EX / name / src['hmbc']),
-                              str(EX / name / src['truth']), seed=seed, name=name)
+                              str(EX / name / src['truth']), seed=seed, name=name,
+                              regime=regime)
             else:                                    # simulate noisy peaks
                 src_kw = {k: str(EX / name / v) for k, v in src.items()}
-                sim.simulate(str(cif), out_dir=str(out), noe_cut=8.0, seed=seed, **src_kw)
+                sim.simulate(str(cif), out_dir=str(out), noe_cut=noe_cut, seed=seed, **src_kw)
                 # MSG's exact enumeration is intractable (257 peaks, 138-wide
                 # Leu/Val domains); use the arc-consistency-pruned domains there.
                 c = three_way(str(cif), str(out / 'hmqc.tsv'), str(out / 'noesy.tsv'),
                               str(out / 'hmbc.tsv'), str(out / 'hmqc_true.tsv'),
-                              seed=seed, name=name, enumerate_options=(name != 'msg'))
+                              seed=seed, name=name, enumerate_options=(name != 'msg'),
+                              regime=regime)
             results.append(c)
             tag = ' [real data]' if src.get('real') else ''
             print(f'  {name:5s} done (n={c.n_peaks}, multimer={c.multimer}){tag}')
@@ -105,7 +107,8 @@ def report(results):
     real_names = {e[0] for e in EXAMPLES if e[2].get('real')}
     print('\n=== residue-wise assignment accuracy (cif structures) ===')
     print('data: sim = simulated peaks (true shifts + N(0,sigma)); real = experimental peak list')
-    hdr = f'{"example":6s} {"n":>4s} {"mm?":>4s} {"data":>5s} | {"MAUS":>6s} {"MAGIC":>6s} {"magicmaus":>9s} | {"envelope":>8s}'
+    hdr = (f'{"example":6s} {"n":>4s} {"mm?":>4s} {"data":>5s} | {"MAUS":>6s} {"MAGIC":>6s} '
+           f'{"magicmaus":>9s} | {"envelope":>8s} {"regime":>9s}')
     print(hdr)
     print('-' * len(hdr))
     agg = {'maus': 0.0, 'magic': 0.0, 'mm': 0.0, 'env': 0.0}
@@ -115,7 +118,7 @@ def report(results):
         data = 'real' if c.name in real_names else 'sim'
         print(f'{c.name:6s} {c.n_peaks:4d} {mm_flag:>4s} {data:>5s} | '
               f'{c.maus_single:5.1f}% {c.magic_single:5.1f}% {c.magicmaus_single:8.1f}% | '
-              f'{c.envelope:7.1f}%')
+              f'{c.envelope:7.1f}% {c.regime:>9s}')
         agg['maus'] += c.maus_single
         agg['magic'] += c.magic_single
         agg['mm'] += c.magicmaus_single
@@ -139,8 +142,15 @@ def main():
     ap.add_argument('--only', nargs='*', help='run only these example names')
     ap.add_argument('--skip', nargs='*', default=['msg'],
                     help="skip these (default: msg, ~15 min; pass '' to include it)")
+    ap.add_argument('--noe-cut', dest='noe_cut', type=float, default=8.0,
+                    help='simulated-NOE distance cutoff (A); TNF-a real data ignores it')
+    ap.add_argument('--regime', default='auto',
+                    choices=['auto', 'hard', 'soft', 'hard_amb', 'soft_amb'],
+                    help='ascent regime; auto (default) selects it per dataset from the '
+                         'held-out ambiguous NOE rows')
     a = ap.parse_args()
-    results = run(a.seed, only=a.only, skip=set(a.skip or ()))
+    results = run(a.seed, only=a.only, skip=set(a.skip or ()), noe_cut=a.noe_cut,
+                  regime=a.regime)
     mm, maus, magic = report(results)
     assert mm >= maus and mm >= magic, 'magicmaus must lead on mean residue-wise accuracy'
     print('\nOK: magicmaus leads residue-wise on the mean across the examples run.')

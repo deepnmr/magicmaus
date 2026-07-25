@@ -3,15 +3,15 @@ input TSVs, plus a separate assignment answer key.
 
 Sparky lists (whitespace-separated, first line = header):
   13C_HMQC : Assignment  w1(C)  w2(H)  Height
-  NOESY    : Assignment  w1(C1) w2(C2) w3(H)  Height  Note
-  HMBC     : Assignment  w1(C2) w2(C1) w3(H)  Height  Note   (assign = C2-C1-H1)
+  NOESY    : Assignment  w1(C2) w2(C1) w3(H1) Height  Note
+  HMBC     : Assignment  w1(C2) w2(C1) w3(H1) Height  Note
 
-magicmaus TSVs (see maus.load_hmqc / load_ccch):
+magicmaus TSVs (see mm.peaks.load_hmqc / load_triple):
   hmqc.tsv         : label  H_ppm  C_ppm  res_type            (res_type = bare letter)
   hmqc_true.tsv    : label  H_ppm  C_ppm  res_type  True      (answer, e.g. V1CG1)
-  noesy.tsv        : label  C1  C2  H2                         (observed=(H2,C2), partner=C1)
-  noesy_intensity.tsv : label  C1  C2  H2  intensity
-  hmbc.tsv         : label  C1  C2  H2
+  noesy.tsv        : label  C2  C1  H1                         (observed=(C1,H1))
+  noesy_intensity.tsv : label  C2  C1  H1  intensity
+  hmbc.tsv         : label  C2  C1  H1
 
 Usage:  python make_tnfa_input.py [examples/TNFa]
 """
@@ -74,29 +74,29 @@ def main(argv=None):
   (d / 'hmqc.tsv').write_text('\n'.join(lines_in) + '\n')
   (d / 'hmqc_true.tsv').write_text('\n'.join(lines_tr) + '\n')
 
-  # --- NOESY -> C1=w1, C2=w2, H2=w3 ; drop diagonals ---
-  noe, noe_i = ['label\tC1\tC2\tH2'], ['label\tC1\tC2\tH2\tintensity']
+  # --- NOESY -> C2=w1, C1=w2, H1=w3 ; drop diagonals ---
+  noe, noe_i = ['label\tC2\tC1\tH1'], ['label\tC2\tC1\tH1\tintensity']
   k = 0
   for assign, n, note in read_list(d / 'TNFa_ILVAT_NOESY_HMQC.list'):
-    c1, c2, h2, height = n[0], n[1], n[2], n[3]
-    if 'Diagonal' in note or abs(c1 - c2) < 1e-3:          # loader drops these anyway
+    c2, c1, h1, height = n[0], n[1], n[2], n[3]
+    if 'Diagonal' in note or abs(c2 - c1) < 1e-3:          # loader drops these anyway
       continue
     k += 1
     lab = f'X{k}'
-    noe.append(f'{lab}\t{w(c1)}\t{w(c2)}\t{w(h2)}')
-    noe_i.append(f'{lab}\t{w(c1)}\t{w(c2)}\t{w(h2)}\t{height:.6g}')
+    noe.append(f'{lab}\t{w(c2)}\t{w(c1)}\t{w(h1)}')
+    noe_i.append(f'{lab}\t{w(c2)}\t{w(c1)}\t{w(h1)}\t{height:.6g}')
   (d / 'noesy.tsv').write_text('\n'.join(noe) + '\n')
   (d / 'noesy_intensity.tsv').write_text('\n'.join(noe_i) + '\n')
 
-  # --- HMBC -> C1(partner)=w2, C2(observed)=w1, H2=w3 ; drop diagonals ---
-  hmbc = ['label\tC1\tC2\tH2']
+  # --- HMBC -> C2(partner)=w1, C1(observed)=w2, H1=w3 ; drop diagonals ---
+  hmbc = ['label\tC2\tC1\tH1']
   b = 0
   for assign, n, note in read_list(d / 'TNFa_ILVAT_HMBC_HMQC.list'):
-    c2, c1, h2 = n[0], n[1], n[2]                          # assign order C2-C1-H1
-    if 'Diagonal' in note or abs(c1 - c2) < 1e-3:
+    c2, c1, h1 = n[0], n[1], n[2]
+    if 'Diagonal' in note or abs(c2 - c1) < 1e-3:
       continue
     b += 1
-    hmbc.append(f'B{b}\t{w(c1)}\t{w(c2)}\t{w(h2)}')
+    hmbc.append(f'B{b}\t{w(c2)}\t{w(c1)}\t{w(h1)}')
   (d / 'hmbc.tsv').write_text('\n'.join(hmbc) + '\n')
 
   print(f'HMQC : {len(hmqc)} peaks  (skipped {len(skipped)}: {skipped})')

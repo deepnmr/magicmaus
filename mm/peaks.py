@@ -12,6 +12,8 @@ is never excluded by dropping an ambiguous edge from the hard layer.
 """
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
+import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -98,12 +100,18 @@ def _match(peaks: List[Peak], rows, tol_h: float, tol_c: float, keep_amb: bool):
     stats).  Firm edges are undirected index pairs; edge_intensity keeps the max
     observed intensity per firm pair.  `ambiguous` (only if keep_amb) holds
     (detected_cands, partner_cands, dilution, intensity) for soft scoring."""
-    def cand_hc(h, c):
-        return [p.index for p in peaks
-                if abs(p.h_ppm - h) <= tol_h and abs(p.c_ppm - c) <= tol_c]
+    by_carbon = sorted((p.c_ppm, p.index) for p in peaks)
+    carbon_values = [c for c, _ in by_carbon]
+    peak_by_index = {p.index: p for p in peaks}
 
     def cand_c(c):
-        return [p.index for p in peaks if abs(p.c_ppm - c) <= tol_c]
+        lo = bisect_left(carbon_values, math.nextafter(c - tol_c, -math.inf))
+        hi = bisect_right(carbon_values, math.nextafter(c + tol_c, math.inf))
+        return sorted(i for observed, i in by_carbon[lo:hi]
+                      if abs(observed - c) <= tol_c)
+
+    def cand_hc(h, c):
+        return [i for i in cand_c(c) if abs(peak_by_index[i].h_ppm - h) <= tol_h]
 
     edges = set()
     edge_intensity: Dict[Tuple[int, int], float] = {}
@@ -134,5 +142,55 @@ def match_noesy(peaks, rows, tol_h, tol_c, keep_amb=False):
 
 
 def match_hmbc(peaks, rows, tol_h, tol_c):
-    edges, _inten, _amb, stats = _match(peaks, rows, tol_h, tol_c, keep_amb=False)
+    """Resolve only mutually unique reciprocal HMBC rows as hard geminal links.
+
+    A single carbon-only partner match can be spuriously unique under overlap;
+    the reverse row supplies the partner proton and confirms both endpoints. A
+    predominantly one-direction export falls back to uniquely matched rows.
+    """
+    rows = [(*coords, 1.0)
+            for coords in dict.fromkeys(tuple(row[:3]) for row in rows)]
+
+    def det(row):
+        c1, h1 = row[1], row[2]
+        return {p.index for p in peaks
+                if abs(p.h_ppm - h1) <= tol_h and abs(p.c_ppm - c1) <= tol_c}
+
+    def par(row):
+        return {p.index for p in peaks if abs(p.c_ppm - row[0]) <= tol_c}
+
+    detected = [det(row) for row in rows]
+    partners = [par(row) for row in rows]
+    reciprocal = [[] for _ in rows]
+    # ponytail: O(n²) over a small HMBC list; index it only if experiments grow large.
+    for i in range(len(rows)):
+        for j in range(i + 1, len(rows)):
+            endpoints = {tuple(sorted((a, b)))
+                         for a in detected[i] & partners[j]
+                         for b in partners[i] & detected[j] if a != b}
+            if endpoints:
+                reciprocal[i].append((j, endpoints))
+                reciprocal[j].append((i, endpoints))
+
+    # ponytail: infer export mode by majority; add an explicit format flag only
+    # if genuinely mixed-direction HMBC lists need support.
+    if sum(bool(matches) for matches in reciprocal) < len(rows) / 2:
+        edges, _inten, _amb, stats = _match(peaks, rows, tol_h, tol_c, keep_amb=False)
+        stats['firm'] = len(edges)
+        return edges, stats
+
+    edges, firm_rows = set(), set()
+    for i, matches in enumerate(reciprocal):
+        if len(matches) != 1:
+            continue
+        j, endpoints = matches[0]
+        if i < j and len(reciprocal[j]) == 1 and reciprocal[j][0][0] == i \
+                and len(endpoints) == 1:
+            edges.update(endpoints)
+            firm_rows.update((i, j))
+
+    stats = {'firm': len(edges),
+             'ambiguous': sum(bool(reciprocal[i]) and i not in firm_rows
+                              for i in range(len(rows))),
+             'unmatched': sum(not reciprocal[i] for i in range(len(rows)))}
     return edges, stats
