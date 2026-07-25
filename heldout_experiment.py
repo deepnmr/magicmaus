@@ -4,6 +4,10 @@ signal that decides how hard the scored ascent should hold the firm edges.
     python heldout_experiment.py matrix              # pruning x enforcement 2x2
     python heldout_experiment.py sweep               # regime scores + margin sweep
     python heldout_experiment.py pool  --seeds 0 1   # selection among restarts
+    python heldout_experiment.py budget              # violation-tolerant bounds
+
+`budget` is the violation-tolerant MAUS ladder: what letting the bounds treat k
+firm edges as wrong costs (build time, option-set width) and buys (envelope).
 
 `sweep` is the one that sets SWITCH_MARGIN: it prints, for every margin, the mean
 residue-wise accuracy of the selector and the worst single-dataset change against
@@ -14,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import tempfile
+import time
 from pathlib import Path
 
 from mm import peaks as pk
@@ -212,9 +217,36 @@ def _pool(targets, seeds):
     )
 
 
+def _budget(targets, seeds, ks=(0, 1, 2)):
+    """What a violation budget costs and buys, per target/seed."""
+    print(f"{'target':6s} {'sd':>2s} {'k':>2s} {'build_s':>8s} {'mean_opts':>10s} "
+          f"{'envelope':>9s} {'best regime':>12s} {'-> acc':>7s} {'held-out':>9s}")
+    for name in targets:
+        for seed in seeds:
+            eng, peaks, amb, tres, res_of = load(name, seed)
+            valid = amb[1::2]
+            for k in ks:
+                t0 = time.time()
+                eng.set_violation_budget(k)
+                options = eng.option_sets()
+                build = time.time() - t0
+                env = sum(1 for p in peaks if tres[p.index]
+                          and tres[p.index] in {res_of[g] for g in options[p.index]})
+                scored = []
+                for r in REGIMES:
+                    eng.enter_regime(r, amb)
+                    call = eng.optimize(options, seed=seed)
+                    scored.append((100 * eng.explained(call, valid),
+                                   accuracy(call, peaks, tres, res_of), r))
+                val, acc, best = max(scored, key=lambda t: (t[0], -REGIMES.index(t[2])))
+                print(f"{name:6s} {seed:2d} {k:2d} {build:8.2f} "
+                      f"{sum(len(v) for v in options.values()) / len(peaks):10.1f} "
+                      f"{100.0 * env / len(peaks):8.1f}% {best:>12s} {acc:6.1f}% {val:8.2f}")
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("mode", choices=["matrix", "sweep", "pool"])
+    ap.add_argument("mode", choices=["matrix", "sweep", "pool", "budget"])
     ap.add_argument("--targets", nargs="*", default=TARGETS)
     ap.add_argument("--seeds", nargs="*", type=int, default=[0, 1, 2, 3])
     a = ap.parse_args()
@@ -222,6 +254,8 @@ def main():
         _matrix(a.targets, a.seeds[:1])
     elif a.mode == "sweep":
         _sweep(a.targets, a.seeds)
+    elif a.mode == "budget":
+        _budget(a.targets, a.seeds)
     else:
         _pool(a.targets, a.seeds)
 

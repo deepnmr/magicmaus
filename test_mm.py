@@ -135,10 +135,11 @@ def main():
     _check_plddt()
     _check_infeasible_structure()
     _check_holdout_selection()
+    _check_violation_budget()
     print(
         "OK: multimer images, reproducible N(0,sigma) noise, never-exclude, "
         "(C2,C1,H1) matching, pLDDT parse+slack+weight, UNSAT-seed+auto-slack, "
-        "held-out regime selection"
+        "held-out regime selection, violation budget"
     )
 
 
@@ -183,6 +184,49 @@ def _check_infeasible_structure():
     ]
     _slack_hi, _g, _s, lg_hi = resolve_plddt_slack(ms_hi, peaks, noe, set(), 6.0, 10.0)
     assert not lg_hi, "high-pLDDT atoms must not be widened into a spurious contact"
+
+
+def _check_violation_budget():
+    """One wrong firm NOE edge wipes the option sets at budget 0 -- that is the
+    never-exclude guarantee's fine print.  At budget 1 the same edge may be the
+    wrong one, so the options survive, and the ascent is held to the same budget."""
+    from mm import peaks as pk
+    from mm.engine import MagicMaus
+    from mm.structure import Methyl
+
+    def methyl(idx, resnum, x):
+        return Methyl(idx, f"A{resnum}CB", "A", resnum, "CB", "", ((x, 0.0, 0.0),), 0.0)
+
+    # 12 A apart, past the 10 A long_cut -> no contact exists, yet a firm NOE
+    # edge claims one.  Exactly the real-data failure, in miniature.
+    ms = [methyl(0, 1, 0.0), methyl(1, 2, 12.0)]
+    peaks = [pk.Peak(0, "P1", "A", 1.3, 19.0), pk.Peak(1, "P2", "A", 1.4, 19.5)]
+    noe = {(0, 1)}
+
+    strict = MagicMaus(ms, peaks, set(), set(), set(), noe).option_sets()
+    assert all(not opts for opts in strict.values()), (
+        f"a wrong firm edge must empty the strict option sets, got {strict}"
+    )
+
+    eng = MagicMaus(ms, peaks, set(), set(), set(), noe, max_violations=1)
+    tolerant = eng.option_sets()
+    assert all(len(opts) == 2 for opts in tolerant.values()), (
+        f"budget 1 must keep both methyls per peak, got {tolerant}"
+    )
+    assert all(set(strict[i]) <= set(tolerant[i]) for i in strict), (
+        "option sets must grow monotonically with the budget"
+    )
+
+    # same engine, budget raised after the fact -> same bounds as building with it
+    rebuilt = MagicMaus(ms, peaks, set(), set(), set(), noe)
+    rebuilt.set_violation_budget(1)
+    assert rebuilt.option_sets() == tolerant, (
+        "set_violation_budget must rebuild the bounds"
+    )
+
+    call = eng.optimize(tolerant, seed=0)
+    assert eng.violations(call) <= 1, "the ascent must stay inside the budget"
+    assert len(set(call.values())) == len(call), f"the call must stay injective: {call}"
 
 
 def _check_holdout_selection():

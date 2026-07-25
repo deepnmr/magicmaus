@@ -20,13 +20,16 @@ Measured outcome, 7 targets × 6 noise draws (seeds 0–5):
 
 | | always hard (old) | auto (new) |
 |---|---|---|
-| mean residue-wise | 73.60 | **75.77** |
+| mean residue-wise | 72.53 | **75.32** |
 | seeds where the mean got worse | – | 0/6 |
 | worst change on a single dataset | – | −1.5 (rec2, seed 5) |
 
-Per-seed magicmaus means (`hard` → `auto`): 70.2→76.3, 70.7→72.3, 77.4→79.8,
-70.5→73.0, 77.9→77.9, 74.9→75.3. Seeds 4 and 5 were **not** used to tune the
-margin, so they are the honest out-of-sample check.
+Per-seed magicmaus means (`hard` → `auto`): 71.4→76.2, 69.0→70.7, 77.2→80.3,
+67.1→68.5, 76.4→76.4, 74.0→79.8. Seeds 4 and 5 were **not** used to tune the
+margin, so they are the honest out-of-sample check. (These shifted slightly from
+the numbers in PR #18: deduplicating the firm-edge list reordered the seed CNF's
+clauses, which changes which basin the multistart lands in — inside the known
+ascent variance, and the hard/auto gap grew from +2.17 to +2.80.)
 
 ## What worked
 
@@ -91,15 +94,23 @@ margin, so they are the honest out-of-sample check.
 
 ## Next steps
 
-1. **Violation-tolerant MAUS.** The remaining TNF-α gap is *pruning*, not the
-   ascent: the option sets are built with the wrong firm edges, envelope 98.8 %
-   (one truth pruned), and MAGIC's un-pruned search still wins that row
-   (67.1 vs 57.6). Build option sets under "at most k firm edges violated"
-   (cardinality constraint over per-edge violation indicators — `pysat`'s
-   `CardEnc` is already imported in `mm/engine.py`). Open problem: how to pick k
-   without truth. The held-out rows are the obvious candidate signal.
+1. ~~**Violation-tolerant MAUS.**~~ **Done** (2026-07-25; uncommitted at the time
+   this line was written — check `git log` / `git status`). `max_violations=K` on
+   `MagicMaus` / `assign()` / `three_way()`, `--max-violations` on both CLIs.
+   Per-edge violation indicators relax the support clauses, a `CardEnc.atmost`
+   rations them, arc consistency drops a methyl only when it is unsupported on
+   more than K of its incident firm edges, and the ascent tracks the total
+   against the same budget. On real TNF-α, K=1 takes the envelope 98.8 % → 100 %
+   (build 0.98 → 1.80 s) but the single call 57.6 % → 15.3 %: the budget repairs
+   MAUS's product, not MAGIC's. Picking K automatically (`--auto-violations`) is
+   implemented but **off by default** — it gains +43.5 and +47.1 on real TNF-α
+   and loses −12.7 (REC2) and −5.8 (TNF-α at a different ascent seed), and the
+   two TNF-α outcomes are the same data with a different multistart seed, so no
+   gate separates them. Making it trustworthy needs the held-out rate calibrated
+   across budgets (a complexity penalty in option-set size) — that is the open
+   piece.
 2. **Close the selector's remaining gap.** Oracle over the four regimes is 77.7
-   vs the shipped 75.4 on the 28-cell sweep set. A better statistic, or a
+   vs the shipped 75.3 on the 28-cell sweep set. A better statistic, or a
    two-fold average instead of one even/odd split, may close some of it.
 3. **Re-examine the manuscript.** `manuscript.md` and `magicmaus_AppNote.docx`
    were committed as-is from the pre-existing working tree and do **not** mention

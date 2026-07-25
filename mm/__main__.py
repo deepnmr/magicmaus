@@ -26,6 +26,8 @@ def _cmd_assign(a):
         tol_c=a.tol_c,
         labeling=a.labeling,
         regime=a.regime,
+        max_violations=a.max_violations,
+        auto_violations=a.auto_violations,
         restarts=a.restarts,
         seed=a.seed,
         use_plddt=a.plddt,
@@ -89,6 +91,10 @@ def _cmd_assign(a):
     print(f"unassigned             = {sum(s == 0 for s in sizes)}/{n}")
     print("--- magicmaus commitment (single coherent call) ---")
     print(f"ascent regime (held-out ambiguous rows) = {sstat['regime']}")
+    print(
+        f"firm NOE edges the call breaks = {sstat['call_violations']}"
+        f"/{sstat['n_noe_edges']}  (budget {sstat['max_violations']})"
+    )
     tline = f"confidence: unique={tiers['unique']}  scored={tiers['scored']}  ambiguous={tiers['ambiguous']}"
     if tiers["unassigned"]:
         tline += f"  unassigned={tiers['unassigned']}"
@@ -211,6 +217,24 @@ def main(argv=None):
         choices=["auto", "hard", "soft", "hard_amb", "soft_amb"],
         help="how far the scored ascent trusts the firm NOE edges; auto "
         "(default) lets the held-out ambiguous rows choose",
+    )
+    pa.add_argument(
+        "--max-violations",
+        dest="max_violations",
+        type=int,
+        default=0,
+        metavar="K",
+        help="let the option sets treat up to K firm NOE edges as wrong "
+        "(default 0 = classic MAUS, where one bad edge prunes the truth); "
+        "widens the envelope on data whose firm edges are not all right",
+    )
+    pa.add_argument(
+        "--auto-violations",
+        dest="auto_violations",
+        action="store_true",
+        help="let the held-out ambiguous rows raise the budget on their own; off "
+        "by default because the choice is dominated by the ascent seed "
+        "(see MagicMaus.bound_and_commit)",
     )
     pa.add_argument(
         "--restarts",

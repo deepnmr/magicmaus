@@ -69,7 +69,8 @@ def pdb_to_cif(pdb_path: Path, cif_path: Path) -> None:
     cif_path.write_text(header + '\n'.join(rows) + '\n')
 
 
-def run(seed: int, only=None, skip=(), noe_cut=8.0, regime='auto'):
+def run(seed: int, only=None, skip=(), noe_cut=8.0, regime='auto',
+        max_violations=0, auto_violations=False):
     results = []
     todo = [e for e in EXAMPLES if (not only or e[0] in only) and e[0] not in skip]
     with tempfile.TemporaryDirectory() as tmp:
@@ -87,7 +88,8 @@ def run(seed: int, only=None, skip=(), noe_cut=8.0, regime='auto'):
                 c = three_way(str(cif), str(EX / name / src['hmqc']),
                               str(EX / name / src['noesy']), str(EX / name / src['hmbc']),
                               str(EX / name / src['truth']), seed=seed, name=name,
-                              regime=regime)
+                              regime=regime, max_violations=max_violations,
+                              auto_violations=auto_violations)
             else:                                    # simulate noisy peaks
                 src_kw = {k: str(EX / name / v) for k, v in src.items()}
                 sim.simulate(str(cif), out_dir=str(out), noe_cut=noe_cut, seed=seed, **src_kw)
@@ -96,7 +98,8 @@ def run(seed: int, only=None, skip=(), noe_cut=8.0, regime='auto'):
                 c = three_way(str(cif), str(out / 'hmqc.tsv'), str(out / 'noesy.tsv'),
                               str(out / 'hmbc.tsv'), str(out / 'hmqc_true.tsv'),
                               seed=seed, name=name, enumerate_options=(name != 'msg'),
-                              regime=regime)
+                              regime=regime, max_violations=max_violations,
+                              auto_violations=auto_violations)
             results.append(c)
             tag = ' [real data]' if src.get('real') else ''
             print(f'  {name:5s} done (n={c.n_peaks}, multimer={c.multimer}){tag}')
@@ -148,10 +151,20 @@ def main():
                     choices=['auto', 'hard', 'soft', 'hard_amb', 'soft_amb'],
                     help='ascent regime; auto (default) selects it per dataset from the '
                          'held-out ambiguous NOE rows')
+    ap.add_argument('--max-violations', dest='max_violations', type=int, default=0,
+                    metavar='K', help='firm NOE edges the option sets may treat as '
+                                      'wrong (default 0 = classic MAUS)')
+    ap.add_argument('--auto-violations', dest='auto_violations', action='store_true',
+                    help='let the held-out rows raise that budget per dataset (off by '
+                         'default: big wins on real data, losses elsewhere)')
     a = ap.parse_args()
     results = run(a.seed, only=a.only, skip=set(a.skip or ()), noe_cut=a.noe_cut,
-                  regime=a.regime)
+                  regime=a.regime, max_violations=a.max_violations,
+                  auto_violations=a.auto_violations)
     mm, maus, magic = report(results)
+    if a.regime != 'auto' or a.max_violations or a.auto_violations:
+        print('\n(ablation run: the lead assertion applies to the default settings only)')
+        return
     assert mm >= maus and mm >= magic, 'magicmaus must lead on mean residue-wise accuracy'
     print('\nOK: magicmaus leads residue-wise on the mean across the examples run.')
 

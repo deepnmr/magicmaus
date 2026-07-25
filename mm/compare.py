@@ -68,6 +68,8 @@ def three_way(
     use_plddt=False,
     plddt_slack=None,
     regime="auto",
+    max_violations=0,
+    auto_violations=False,
 ) -> Compare:
     """enumerate_options=True runs MAUS's exact per-candidate option enumeration.
     Set False to use the arc-consistency-pruned domains instead (a looser but
@@ -107,6 +109,7 @@ def three_way(
         gem_links,
         edge_intensity=edge_intensity,
         use_plddt=use_plddt,
+        max_violations=max_violations,
     )
     label = eng.label_by_index
     truth_map = pk.load_truth(truth)
@@ -161,8 +164,27 @@ def three_way(
     # ---- magicmaus: MAGIC scoring inside the MAUS-pruned options.  How hard the
     #      firm NOE edges are held during the ascent is chosen by the held-out
     #      ambiguous rows (regime='hard' reproduces the always-enforced ablation). ----
-    mm_call, regime = eng.commit(options, amb, regime=regime, restarts=restarts, seed=seed)
+    mm_call, options, regime, budget = eng.bound_and_commit(
+        amb, regime=regime, restarts=restarts, seed=seed,
+        ladder=engine.VIOLATION_LADDER if auto_violations else (),
+    )
     mm_ok = correct(mm_call)
+    if budget:            # the ladder widened the bounds -> re-score the MAUS layer
+        regime = f"{regime}/k{budget}"
+        in_set = sum(
+            1
+            for p in peaks
+            if truth_res[p.index] is not None
+            and truth_res[p.index] in {res_of[g] for g in options[p.index]}
+        )
+        uniq = [p for p in peaks if len({res_of[g] for g in options[p.index]}) == 1]
+        uniq_ok = sum(
+            1 for p in uniq if truth_res[p.index] == res_of[options[p.index][0]]
+        )
+        maus_call = {
+            p.index: (options[p.index][0] if options[p.index] else None) for p in peaks
+        }
+        maus_ok = correct(maus_call)
 
     pct = lambda a, b: 100.0 * a / b if b else 0.0
     return Compare(
