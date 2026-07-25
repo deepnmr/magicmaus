@@ -28,3 +28,7 @@ Thumbs.db
 
 # throwaway probe scripts
 scratchpad_*.py
+
+# saved page + generated sweep table (reproducible from noe_cutoff_sweep.py)
+home_get.html
+noe_cutoff_assignments.tsv

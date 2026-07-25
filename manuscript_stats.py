@@ -22,7 +22,7 @@ from mm.engine import MagicMaus
 from compare_all import pdb_to_cif, EX, EXAMPLES
 
 
-def build(name):
+def build(name, noe_cut=8.0):
     cfg = {e[0]: e for e in EXAMPLES}[name]
     _, struct, src = cfg
     tmp = Path(tempfile.mkdtemp())
@@ -35,13 +35,13 @@ def build(name):
         return str(cif), f('hmqc'), f('noesy'), f('hmbc'), f('truth'), True
     out = tmp / name
     src_kw = {k: str(EX / name / v) for k, v in src.items()}
-    sim.simulate(str(cif), out_dir=str(out), noe_cut=8.0, seed=0, **src_kw)
+    sim.simulate(str(cif), out_dir=str(out), noe_cut=noe_cut, seed=0, **src_kw)
     return (str(cif), str(out / 'hmqc.tsv'), str(out / 'noesy.tsv'),
             str(out / 'hmbc.tsv'), str(out / 'hmqc_true.tsv'), False)
 
 
-def analyze(name):
-    cif, hmqc, noesy, hmbc, truth, real = build(name)
+def analyze(name, noe_cut=8.0, include_assignments=False):
+    cif, hmqc, noesy, hmbc, truth, real = build(name, noe_cut)
     lab = pk.parse_labeling('A;I;L;M;T;V')
     methyls = st.parse_structure(Path(cif).read_text().splitlines(), lab)
     multimer = any(len(m.images) > 1 for m in methyls)
@@ -59,7 +59,10 @@ def analyze(name):
     tres = {p.index: res_of.get(tmethyl[p.index]) for p in peaks}
     n = len(peaks)
 
-    enum = (name != 'msg')            # MSG exact enumeration is intractable
+    # Exact option enumeration is intractable when the network is sparse and the
+    # domains stay wide: MSG always, and any large target at a tight cutoff (few
+    # firm NOEs prune little). Fall back to the arc-consistency-pruned domains.
+    enum = (name != 'msg') and not (noe_cut < 6.0 and len(peaks) > 120)
     options = eng.option_sets() if enum else {p.index: list(eng.core.domain[p.index]) for p in peaks}
 
     def res_ok(call):
@@ -105,24 +108,63 @@ def analyze(name):
         if idxs:
             per_methyl[f'{t}{a}'] = [sum(1 for i in idxs if mm_call.get(i) == tmethyl[i]), len(idxs)]
 
+    magic_n = res_ok(magic_call)
+    maus_n = res_ok(maus_call)
+    magicmaus_n = res_ok(mm_call)
+    magicmaus_soft_n = res_ok(mm_soft)
+    magicmaus_methyl_n = methyl_ok(mm_call)
+    magicmaus_methyl_soft_n = methyl_ok(mm_soft)
     pct = lambda a, b: round(100.0 * a / b, 1) if b else 0.0
-    return {
+    result = {
         'name': name, 'n': n, 'multimer': multimer, 'real': real,
         'firm_noe': len(noe), 'ambiguous': nstat['ambiguous'], 'hmbc_firm': hstat['firm'],
+        'truth_mapped': sum(tmethyl[p.index] is not None for p in peaks),
+        'envelope_retained': env, 'magic_correct': magic_n,
+        'maus_forced_correct': maus_n, 'magicmaus_correct': magicmaus_n,
+        'magicmaus_soft_correct': magicmaus_soft_n,
+        'magicmaus_methyl_correct': magicmaus_methyl_n,
+        'magicmaus_methyl_soft_correct': magicmaus_methyl_soft_n,
+        'maus_resdec_count': len(resdec), 'maus_resdec_correct': resdec_ok,
         'envelope': pct(env, n),
-        'magic': pct(res_ok(magic_call), n),
-        'maus_forced': pct(res_ok(maus_call), n),
+        'magic': pct(magic_n, n),
+        'maus_forced': pct(maus_n, n),
         'maus_resdec_cov': pct(len(resdec), n), 'maus_resdec_acc': pct(resdec_ok, len(resdec)),
-        'magicmaus': pct(res_ok(mm_call), n),
-        'magicmaus_soft': pct(res_ok(mm_soft), n),
-        'magicmaus_methyl': pct(methyl_ok(mm_call), n),
-        'magicmaus_methyl_soft': pct(methyl_ok(mm_soft), n),
+        'magicmaus': pct(magicmaus_n, n),
+        'magicmaus_soft': pct(magicmaus_soft_n, n),
+        'magicmaus_methyl': pct(magicmaus_methyl_n, n),
+        'magicmaus_methyl_soft': pct(magicmaus_methyl_soft_n, n),
         'per_type': per_type, 'per_methyl': per_methyl,
     }
+    if include_assignments:
+        label_of = {m.index: m.label for m in methyls}
+
+        def residue_label(index):
+            r = res_of.get(index)
+            return f'{r[0]}{r[1]}' if r else ''
+
+        result['assignments'] = [{
+            'peak_id': p.peak_id,
+            'res_type': p.res_type,
+            'truth_methyl': truth_map.get(p.peak_id, ''),
+            'truth_residue': residue_label(tmethyl[p.index]),
+            'maus_forced_methyl': label_of.get(maus_call.get(p.index), ''),
+            'maus_forced_residue': residue_label(maus_call.get(p.index)),
+            'maus_forced_residue_correct': res_of.get(maus_call.get(p.index)) == tres[p.index],
+            'magic_methyl': label_of.get(magic_call.get(p.index), ''),
+            'magic_residue': residue_label(magic_call.get(p.index)),
+            'magic_residue_correct': res_of.get(magic_call.get(p.index)) == tres[p.index],
+            'magicmaus_methyl': label_of.get(mm_call.get(p.index), ''),
+            'magicmaus_residue': residue_label(mm_call.get(p.index)),
+            'magicmaus_residue_correct': res_of.get(mm_call.get(p.index)) == tres[p.index],
+            'magicmaus_methyl_correct': mm_call.get(p.index) == tmethyl[p.index],
+            'truth_residue_in_options': tres[p.index] in {res_of[g] for g in options[p.index]},
+        } for p in peaks]
+    return result
 
 
 if __name__ == '__main__':
     ap = argparse.ArgumentParser()
     ap.add_argument('target')
+    ap.add_argument('--cut', type=float, default=8.0, help='simulated-NOE cutoff (A)')
     a = ap.parse_args()
-    print(json.dumps(analyze(a.target)))
+    print(json.dumps(analyze(a.target, a.cut)))

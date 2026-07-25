@@ -28,6 +28,7 @@ enumerated with the solver's assumption interface — the paper's iterative ansa
 from __future__ import annotations
 
 import argparse
+from bisect import bisect_left, bisect_right
 import math
 import re
 from dataclasses import dataclass
@@ -263,12 +264,18 @@ def _match_rows(peaks: List[Peak], rows, tol_h: float, tol_c: float):
   row).  A firm edge is kept only when BOTH endpoints resolve to a unique HMQC
   peak; otherwise it is ambiguous and dropped (conservative — never excludes a
   valid assignment).  Returns (edges, stats)."""
-  def cand_hc(h, c):
-    return [p.index for p in peaks
-            if abs(p.h_ppm - h) <= tol_h and abs(p.c_ppm - c) <= tol_c]
+  by_carbon = sorted((p.c_ppm, p.index) for p in peaks)
+  carbon_values = [c for c, _ in by_carbon]
+  peak_by_index = {p.index: p for p in peaks}
 
   def cand_c(c):
-    return [p.index for p in peaks if abs(p.c_ppm - c) <= tol_c]
+    lo = bisect_left(carbon_values, math.nextafter(c - tol_c, -math.inf))
+    hi = bisect_right(carbon_values, math.nextafter(c + tol_c, math.inf))
+    return sorted(i for observed, i in by_carbon[lo:hi]
+                  if abs(observed - c) <= tol_c)
+
+  def cand_hc(h, c):
+    return [i for i in cand_c(c) if abs(peak_by_index[i].h_ppm - h) <= tol_h]
 
   edges = set()
   firm = ambiguous = unmatched = 0
@@ -337,18 +344,26 @@ class MAUS:
 
   def _prune_domains(self) -> None:
     allowed = self.gem | self.short_g | self.long_g
-    nbr: Dict[int, List[Tuple[int, frozenset]]] = {}
+    def by_node(edges):
+      out = {}
+      for a, b in edges:
+        out.setdefault(a, set()).add(b)
+      return out
+
+    allowed_by_node = by_node(allowed)
+    gem_by_node = by_node(self.gem)
+    nbr = {}
     for (i, j) in self.noe_edges:
-      nbr.setdefault(i, []).append((j, allowed)); nbr.setdefault(j, []).append((i, allowed))
+      nbr.setdefault(i, []).append((j, allowed_by_node)); nbr.setdefault(j, []).append((i, allowed_by_node))
     for (i, j) in self.gem_links:
-      nbr.setdefault(i, []).append((j, self.gem)); nbr.setdefault(j, []).append((i, self.gem))
+      nbr.setdefault(i, []).append((j, gem_by_node)); nbr.setdefault(j, []).append((i, gem_by_node))
     dom = {pi: set(d) for pi, d in self.domain.items()}
     queue = deque((x, y, al) for x, arcs in nbr.items() for (y, al) in arcs)
+    empty = frozenset()
     while queue:
       x, y, al = queue.popleft()
       dy = dom[y]
-      dropped = [gx for gx in dom[x]
-                 if not any(gy != gx and (gx, gy) in al for gy in dy)]
+      dropped = [gx for gx in dom[x] if not (al.get(gx, empty) & dy)]
       if dropped:
         dom[x].difference_update(dropped)
         for (z, al2) in nbr.get(x, ()):

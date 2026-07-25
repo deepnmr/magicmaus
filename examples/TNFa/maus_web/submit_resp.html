@@ -1,0 +1,291 @@
+HTTP/1.1 200 OK
+Date: Sat, 11 Jul 2026 08:54:01 GMT
+Server: Apache
+X-XSS-Protection: 1;  mode=block
+X-Content-Type-Options: nosniff
+Strict-Transport-Security: max-age=300; includeSubDomains
+X-Frame-Options: DENY
+Vary: Cookie
+Content-Length: 13045
+X-Content-Type-Options: nosniff
+Referrer-Policy: same-origin
+Set-Cookie:  csrftoken=YHvYxemsRxvNqy6AA0pt0La24UpDTNkLw1FzNqd0fgWNPvFwu7cepORePbXkea1p; expires=Sat, 10 Jul 2027 08:54:02 GMT; Max-Age=31449600; Path=/; SameSite=Lax
+Content-Type: text/html; charset=utf-8
+
+
+
+<style>
+label {
+  display: inline-block;
+  width: 12%;
+  text-align: right;
+}
+.button1 {
+  text-align: center;
+  display: inline-block;
+  position: absolute;
+  left: 7%;
+}
+.button2 {
+  text-align: center;
+  display: inline-block;
+  position: absolute;
+  left: 12%;
+}
+
+button:hover,
+button:focus {
+  color: #999;
+}
+
+.leftcorner{
+   float: left;
+   width: 80%;
+   margin-right: -50%;
+}
+
+.rightcorner{
+  margin-left: 45%;
+}
+
+</style>
+
+<script src="/static/noe-type.js"></script>
+
+
+<head>
+    <title>MAUS</title>
+</head>
+
+<header>
+   <h1 align="center" style="background-color:powderblue;">METHYL ASSIGNMENTS USING SATISFIABILITY (MAUS)</h1>
+<h3 align="center"> <i> Developed by</i> <a href="https://www.sgourakislab.org"><i>Sgourakis Lab</i></a> </h3>
+</header>
+
+
+  <form action="/submit" method="post" enctype="multipart/form-data">
+    <input type="hidden" name="csrfmiddlewaretoken" value="2PN3WZfytGFjgjrO7tgsOZIjlVSjiysOA9XEcb66Rp6jFg0K1A3dd2pv6cq0DV9s">
+    <div id="container">
+    <div class="leftcorner">
+
+      <h4>Please read our <a href="/io">help page</a> before running MAUS.</h4>
+
+      <div class="block">
+        <label>PDB file:</label>
+        <input type="file" name="pdbfile" required>
+      </div>
+
+      <div style="margin-top:1%;" class="block">
+        <label>PDB file type:</label>
+        <input type="radio" class="radio" name="pdb-type" value="crystal" id="crystal" onclick="javascript:clickedxray();" checked /> Single structure
+        <input type="radio" class="radio" name="pdb-type" value="nmr" id="nmr" onclick="javascript:clickednmr();" /> Structural ensemble (Max. 2.5 MB)
+      </div>
+
+      <div style="margin-top:1%;">
+        <label for="chain">PDB chain:</label>
+        <input type="text" id="chain" name="chain" value="A" required>
+      </div>
+
+      <div style="margin-top:1%;" class="block">
+        <label>Symmetric oligomer?</label>
+       <input type="radio" class="radio" name="symmetric" value="symmetric_yes" id="symmetric_yes" onclick="javascript:clickedsymmetricyes();" /> Yes
+        <input type="radio" class="radio" name="symmetric" value="symmetric_no" id="symmetric_no" onclick="javascript:clickedsymmetricno();" checked/> No
+      </div>
+
+      <div style="display:none" id="symmetric-chain">
+        <div style="margin-top:1%;">
+          <label for="cross_chain">Intermolecular contact chain:</label>
+          <input type="text" id="cross_chain" name="cross_chain" value="B" required>
+        </div>
+      </div>
+
+      <div style="display:block" id="pdb-file-selection">
+	
+        <!--- <div style="margin-top:1%;" class="block">
+          <label>Generate alternative rotamers:</label>
+          <input type="radio" class="radio" name="relax" value="quick" id="quick" checked/> Quick
+          <input type="radio" class="radio" name="relax" value="thorough" id="thorough" /> Thorough
+          <input type="radio" class="radio" name="relax" value="no_relax" id="no_relax" checked/> No
+        </div> --->
+
+      </div>
+
+      <div style="margin-top:1%;">
+        <label for="sequence">Full sequence of protein construct used for NMR data collection:</label>
+        <textarea style="vertical-align: middle;" id="sequence" name="sequence" rows="6" cols="30" wrap="hard" required></textarea>
+      </div>
+
+      <div style="margin-top:1%;" class="block">
+        <label>Methyl labeling scheme:</label>
+        <input type="checkbox" id="m" name="labeling" value="m" > M
+	<input type="checkbox" id="a" name="labeling" value="a" > A
+	<input type="checkbox" id="t" name="labeling" value="t" > T
+	<input type="checkbox" id="i" name="labeling" value="i" > I
+	<input type="checkbox" id="l" name="labeling" value="l" > L
+	<input type="checkbox" id="v" name="labeling" value="v" > V
+        <!--- <input type="radio" class="radio" name="labeling" value="ilv" id="ilv" checked/> ILV
+        <input type="radio" class="radio" name="labeling" value="ailv" id="ailv" /> AILV
+        <input type="radio" class="radio" name="labeling" value="milv" id="milv" /> MILV
+        <input type="radio" class="radio" name="labeling" value="mailv" id="mailv" /> MAILV --->
+      </div>
+
+
+      <div style="margin-top:1%;" class="block">
+        <label>Stereospecific labeling:</label>
+        <input type="radio" class="radio" name="side-chain-labeling" value="pror" id="pror" onclick="javascript:clickedpror();" /> pro-R
+        <input type="radio" class="radio" name="side-chain-labeling" value="pros" id="pros" onclick="javascript:clickedpros();" /> pro-S
+        <input type="radio" class="radio" name="side-chain-labeling" value="none" id="both" onclick="javascript:clickedboth();" checked /> Both
+      </div>
+
+      <div style="margin-top:1%;" class="block">
+        <label>2D Reference list:</label>
+        <input type="file" name="2d" required>
+      </div>
+
+      <!--- <div style="margin-top:1%;" class="block">
+        <label>Peak residue type assignment:</label>
+        <input type="radio" class="radio" name="residue_type" value="manual_rt" id="manual_rt" checked /> Manual
+        <input type="radio" class="radio" name="residue_type" value="auto_rt" id="auto_rt" /> Auto
+      </div> --->
+
+      <!--- <div style="display:block" id="geminal-selection">
+
+        <div style="margin-top:1%;" class="block">
+          <label>Geminal methyl peak connectivities:</label>
+          <input type="radio" class="radio" name="geminals" value="manual_g" id="manual_g" checked/> Manual
+          <input type="radio" class="radio" name="geminals" value="auto_g" id="auto_g" /> Auto
+        </div>
+
+      </div> --->
+
+
+      <div style="margin-top:1%;" class="block">
+        <label>NOE data type:</label>
+        <input type="radio" class="radio" name="dimension" value="dimension-3d" id="dimension-3d" onclick="javascript:clicked3d();" /> 3D
+		<!---
+        <input type="radio" class="radio" name="dimension" value="dimension-4d" id="dimension-4d" onclick="javascript:clicked4d();" /> 4D
+	   --->
+      </div>
+
+      <div style="display:none" id="3d">
+
+        <div style="margin-top:1%;" class="block">
+          <label>3D CCH NOE list recorded with long mixing time:</label>
+          <input type="file" name="long-noe-3d" id=long-noe-3d>
+        </div>
+
+
+        <div style="margin-top:1%;" class="block">
+          <label>3D CCH NOE list recorded with short mixing time:</label>
+          <input type="file" name="short-noe-3d" id=short-noe-3d>
+        </div>
+
+
+        <div style="margin-top:1%;" class="block">
+          <label>Maximum distance for long mixing time NOEs (&#8491;):</label>
+          <input type="number" id="radius-3d" name="radius-3d" value="10" step="any" min="10" max="15" required>
+        </div>
+
+        <div style="margin-top:1%;" class="block">
+          <label>Maximum distance for short mixing time NOEs (&#8491;):</label>
+          <input type="number" id="short-radius-3d" name="short-radius-3d" value="8" step="any" min="6" max="10"required>
+        </div>
+
+        <div style="margin-top:1%;" class="block">
+          <label>Diagonal peak tolerances (ppm):</label>
+          <input type="number" id="diag-tol-C-3d" name="diag-tol-C-3d" value="0.1" min="0.01" step="any" max="0.25" required/> for Carbon
+        </div>
+
+        <div style="margin-top:1%;" class="block">
+          <label>Symmetry tolerances (ppm):</label>
+          <input type="number" id="sym-tol-C-3d" name="sym-tol-C-3d" value="0.15" min="0.01" step="any" max="0.25" required/> for Carbon
+        </div>
+
+        <div style="margin-top:1%;" class="block">
+          <label>Clustering tolerances (ppm):</label>
+          <input type="number" id="clustering-tol-C-3d" name="clustering-tol-C-3d" value="0.15" min="0.01" step="any" max="0.25" required/> for Carbon
+          <input type="number" id="clustering-tol-H-3d" name="clustering-tol-H-3d" value="0.02" "min=0.001" step="any" max="0.05" required/> for Hydrogen
+        </div>
+
+      </div>
+
+      <div style="display:none" id="4d">
+
+        <div style="margin-top:1%;" class="block">
+          <label>4D HCCH NOE list recorded with long mixing time:</label>
+          <input type="file" name="long-noe-4d" id=long-noe-4d >
+        </div>
+
+        <div style="margin-top:1%;" class="block">
+          <label>Maximum NOE distance (&#8491;):</label>
+          <input type="number" id="radius-4d" name="radius-4d" value="10" step="any" min="10" >
+        </div>
+
+        <div style="margin-top:1%;" class="block">
+          <label>Diagonal peak tolerances (ppm):</label>
+          <input type="text" id="diag-tol-C-4d" name="diag-tol-C-4d" value="0.1" required/> for Carbon
+          <input type="text" id="diag-tol-H-4d" name="diag-tol-H-4d" value="0.01" required/> for Hydrogen
+        </div>
+
+        <div style="margin-top:1%;" class="block">
+          <label>Symmetry tolerances (ppm):</label>
+          <input type="text" id="sym-tol-C-4d" name="sym-tol-C-4d" value="0.15" required/> for Carbon
+          <input type="text" id="sym-tol-H-4d" name="sym-tol-H-4d" value="0.02" required/> for Hydrogen
+        </div>
+
+        <div style="margin-top:1%;" class="block">
+          <label>Clustering tolerances (ppm):</label>
+          <input type="text" id="clustering-tol-C-4d" name="clustering-tol-C-4d" value="0.15" required/> for Carbon
+          <input type="text" id="clustering-tol-H-4d" name="clustering-tol-H-4d" value="0.02" required/> for Hydrogen
+        </div>
+
+      </div>
+
+     <div style="margin-top:1%;">
+        <label for="email">E-mail:</label>
+        <input type="text" id="email" name="email" required>
+       gmail ids are not accepted.
+      </div>
+		<!--
+      <div style="margin-top:1%;">
+        <label for="confirm">Confirm E-mail:</label>
+        <input type="confirm" id="confirm" name="confirm" required>
+      </div> --> 
+
+      <div style="margin-top:1%;" class="button1">
+        <button type="submit" name="submit" value="submit" >Submit</button>
+      </div>
+
+      <div style="margin-top:1%;" class="button2">
+        <a href="/static/assign"></a>
+        <button>Reset</button>
+      </div>
+
+    </div>
+
+  <div class="rightcorner">
+    <p>UNDER CONSTRUCTION!! Please email alanim@pennmedicine.upenn.edu or sgourakisn@chop.edu for job submissions while we fix an error with the frontend server. MAUS (Methyl Assignments Using Satisfiability) is a computational method which performs reliable assignments of methyl NMR peaks observed in 2D HMQC 13C/1H correlation spectra, to methyl groups in a protein of interest. To do this, MAUS makes use of through-space connectivities present in 3D or 4D NOESY spectra and a 3D structural model of the protein that can be obtained from the Protein Data Bank (<cite><a href="http://www.rcsb.org">rcsb.org</a></cite>), or using comparative modeling (<cite><a href="https://www.ncbi.nlm.nih.gov/pmc/articles/PMC3811137/"><i>Song et al.</i></a></cite>) and sequence co-evolution approaches (<cite><a href="https://www.ncbi.nlm.nih.gov/pmc/articles/PMC5493203/"><i>Ovchinnikov et al.</i></a></cite>) or through deep learning approaches (<cite><a href="https://www.nature.com/articles/s41586-021-03819-2"><i>Jumper et al.</i></a></cite>).</p>
+
+    <p>Assigning 2D NMR peaks to methyl groups in a protein structure using a network of NOEs is a computationally intractable problem. The complexity of this problem arises from the astronomically large (10<sup>140</sup>) number of possible assignments for a typical 20-30 kDa size protein molecule. </p>
+
+    <p>However, not all solutions are valid: Under the assumption that the NOE effect probes distances of up to 10-12 <span>&#8491;</span>, the number of valid assignments is reduced by 100 orders of magnitude (<cite><a href="https://pubs.acs.org/doi/abs/10.1021/jacs.6b11358"><i>Pritišanac et al.</i></a></cite>). Similarly, there are additional considerations that can be drawn from the input data which allow elimination of large solution sub-spaces.</p>
+
+    <p>We treat these rules as hard constraints and give them as inputs to a custom-made Constraint Satisfaction Solver. Using a fast iterative process, the solver then enumerates all valid assignments for each 2D methyl peak (see schematic below). </p>
+
+    <p>We find that the information in the input NOE data is sufficient to provide unambiguous assignments for a large fraction (up to 90%) of methyl peaks. The results are presented to the user in the form of a comprehensive table, which allows her to go back to the original NOESY spectra and eliminate assignments that are inconsistent with the observed NOE peak intensities, not considered by MAUS.</p>
+
+    
+    <img width=85% height=31% src="/static/maus-01.png"/>
+    <h3><i>Nerli, S., De Paula, V.S., McShan, A.C. et al. Backbone-independent NMR resonance assignments of methyl probes in large proteins. Nat Commun 12, 691 (2021). https://doi.org/10.1038/s41467-021-20984-0</i> </h3>
+<h3><i>Patent pending. Free unlimited use for academic purposes.</i> </h3>
+<h3>If you encounter any errors, please email sagarg@sas.upenn.edu and sgourakisn@chop.edu</h3>
+  </div>
+  </div>
+</form>
+
+
+<!--
+  
+-->
+
+

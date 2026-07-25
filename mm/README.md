@@ -13,6 +13,16 @@ magicmaus uses MAUS to bound the space with certainty, then MAGIC-style scoring
 to commit one coherent call **within** the residual degeneracy — so the answer
 keeps MAUS's never-exclude envelope while delivering MAGIC's single call.
 
+The two layers also **check each other**. A firm NOE edge is only firm in the
+peak lists; on real spectra some are wrong (on TNF-α the true assignment itself
+violates 4 of the 44), and hard-enforcing a wrong edge during the scored ascent
+locks its neighbourhood into an impossible pattern. How far to trust them is
+decided by evidence neither layer can use as a constraint: the **ambiguous NOE
+rows**, whose endpoints do not resolve uniquely, so MAUS must discard them. They
+are split in half — one half may enter the score as diluted soft evidence, the
+other is held out — and the ascent regime that explains the most held-out rows
+wins. See *Choosing how hard to enforce* below.
+
 ## Inputs
 
 | Experiment | File | Columns |
@@ -26,7 +36,9 @@ In the 3D lists the **detected** methyl resonates at `(C1, H1)` (its own carbon
 and proton); the **partner** methyl contributes carbon `C2` only — the
 irreducible ambiguity source. Structure is mmCIF (or PDB); a homo-oligomer's
 subunits become chain images and inter-subunit NOE contacts are the min distance
-over images (**multimer-aware**).
+over images (**multimer-aware**). HMBC rows become hard L/V geminal links only
+when mutually unique reciprocal rows confirm both endpoints; predominantly
+one-direction exports fall back to unique row matches.
 
 ## Usage
 
@@ -40,6 +52,10 @@ python -m mm simulate STRUCTURE.cif --bmrb bmrXXXX.str --out-dir out/ --seed 1
 python -m mm simulate STRUCTURE.cif --shifts-tsv hmqc_true.tsv --out-dir out/   # or a shift table
 ```
 
+Both commands default to H/C tolerances or noise of 0.02/0.1 ppm. Simulation
+uses an 8 Å NOE cutoff; pass `--noe-cut 8` to `assign` for the same strict
+structure cutoff (the relaxed inference default is 10 Å).
+
 Library entry points: `mm.assign(...)` and `mm.simulate.simulate(...)`.
 
 ## Worked examples (this repo)
@@ -47,8 +63,8 @@ Library entry points: `mm.assign(...)` and `mm.simulate.simulate(...)`.
 ```bash
 # BMRB monomer (ubiquitin): simulate → assign
 python -m mm simulate examples/ubq/1UBQ.pdb --bmrb examples/ubq/bmr6457.str --out-dir /tmp/ubq --seed 1
-python -m mm assign  examples/ubq/1UBQ.pdb /tmp/ubq/hmqc.tsv /tmp/ubq/noesy.tsv --hmbc /tmp/ubq/hmbc.tsv --truth /tmp/ubq/hmqc_true.tsv
-# -> truth in MAUS option set = 43/43 (100%); single call ~86%
+python -m mm assign  examples/ubq/1UBQ.pdb /tmp/ubq/hmqc.tsv /tmp/ubq/noesy.tsv --hmbc /tmp/ubq/hmbc.tsv --truth /tmp/ubq/hmqc_true.tsv --noe-cut 8
+# -> truth in MAUS option set = 43/43; one call + confidence per peak
 
 # multimer (TNF-α homotrimer, AlphaFold cif): inter-subunit NOEs over 3 chains
 python -m mm simulate examples/TNFa/fold_tnfa_trimer_model_0.cif --shifts-tsv examples/TNFa/hmqc_true.tsv --out-dir /tmp/tnfa --seed 2
@@ -64,7 +80,7 @@ of silently claiming the envelope is intact. A multimer whose chains use
 non-shared residue numbering also warns (inter-subunit contacts would be lost).
 
 `python test_mm.py` runs the self-check (multimer images, reproducible noise,
-never-exclude, (C2,C1,H1) matching).
+never-exclude, (C2,C1,H1) matching, held-out regime selection).
 
 ## MAUS vs MAGIC vs magicmaus
 
@@ -81,33 +97,39 @@ CD1/CD2 (Leu) / CG1/CG2 (Val) swap, which is a near-symmetric coin flip.
   near-flat landscape the multistart lands in a wrong basin.
 - **magicmaus** — the same score optimised **inside MAUS's pruned option sets**,
   by a diverse-seed multistart (many independent feasible seeds, each greedy
-  ascended). The pruning is what lets the search reach the objective's optimum.
+  ascended), with the enforcement regime picked by the held-out ambiguous rows.
+  The pruning is what lets the search reach the objective's optimum.
 
 Residue-wise accuracy, one seed, structures driven through the mmCIF path. The
 BMRB rows use **simulated** peaks (true shifts + N(0,σ), σ_H=0.02, σ_C=0.1); the
 TNF-α row uses the **real experimental** peak lists picked from its `.ucsf`
 spectra, against the predicted AlphaFold homotrimer:
 
-| example | n | multimer | data | MAUS | MAGIC | **magicmaus** | envelope |
-|---|---|---|---|---|---|---|---|
-| ubq  |  43 | –   | sim  | 72.1 | 79.1 | **100.0** | 100.0 |
-| hnh  |  57 | yes | sim  | 84.2 | 54.4 | **86.0**  | 100.0 |
-| il2  |  59 | –   | sim  | 39.0 | 54.2 | **64.4**  | 100.0 |
-| mbp  | 192 | –   | sim  | 35.4 | 34.4 | **60.9**  | 100.0 |
-| rec2 |  63 | –   | sim  | 54.0 |  1.6 | **71.4**  | 100.0 |
-| rec3 |  85 | –   | sim  | 41.2 |  0.0 | **56.5**  | 100.0 |
-| **TNFa** | 85 | yes | **real** | 10.6 | 20.0 | **30.6** | 96.5 |
-| **mean** | | | | 48.1 | 34.8 | **67.1** | 99.5 |
+| example | n | multimer | data | MAUS | MAGIC | **magicmaus** | envelope | regime |
+|---|---|---|---|---|---|---|---|---|
+| ubq  |  43 | –   | sim  | 79.1 | 88.4 | **100.0** | 100.0 | hard |
+| hnh  |  57 | yes | sim  | 84.2 | 59.6 | **87.7**  | 100.0 | hard |
+| il2  |  59 | –   | sim  | 44.1 | 37.3 | **78.0**  | 100.0 | hard_amb |
+| mbp  | 192 | –   | sim  | 41.7 | 46.4 | **70.8**  | 100.0 | hard |
+| rec2 |  63 | –   | sim  | 57.1 |  0.0 | **66.7**  | 100.0 | hard |
+| rec3 |  85 | –   | sim  | 51.8 |  0.0 | **72.9**  | 100.0 | hard |
+| **TNFa** | 85 | yes | **real** | 11.8 | **67.1** | 57.6 | 98.8 | soft_amb |
+| **mean** | | | | 52.8 | 42.7 | **76.3** | 99.8 | |
 
-magicmaus is best on **every** example, real data included.
+magicmaus is best on every simulated example and leads the mean by a wide
+margin. On the **real** TNF-α data it does not: MAGIC's un-pruned soft search
+reaches 67.1% where magicmaus reaches 57.6%. That is the honest state of the
+method, and the reason is diagnosable — see below.
 
 On the real TNF-α data every method is far lower than on simulation: real
 peak-picking scatter and artifacts, a *predicted* structure whose distances only
-approximate the true contacts, and firm NOE edges that are sometimes wrong under
-real noise (envelope drops to 96.5% — 3 truths pruned; no peak is uniquely pinned,
-so MAUS alone is near-random at 10.6%). magicmaus still wins, because scoring
-inside even a loose but truth-retaining envelope beats both a blind tiebreak
-(MAUS) and an un-pruned search (MAGIC). Reproduce the whole table with
+approximate the true contacts, and firm NOE edges that are sometimes wrong (the
+true assignment violates 4 of the 44, and the envelope drops to 98.8% — one truth
+pruned; no peak is uniquely pinned, so MAUS alone is near-random at 11.8%). The
+hard layer both prunes the truth and traps the ascent there, which is exactly
+what the regime selection detects and partly undoes (22.4% → 57.6%); what it
+cannot undo is the pruning itself, which is why MAGIC's un-pruned search still
+wins that row. Reproduce the whole table with
 `python compare_all.py`; the single real case with
 `python -m mm compare examples/TNFa/fold_tnfa_trimer_model_0.cif examples/TNFa/hmqc.tsv examples/TNFa/noesy_intensity.tsv examples/TNFa/hmqc_true.tsv --hmbc examples/TNFa/hmbc.tsv`.
 
@@ -123,12 +145,49 @@ neither. This is a real property of the method, not a bug.
 
 Single dataset: `python -m mm compare STRUCTURE hmqc.tsv noesy.tsv truth.tsv --hmbc hmbc.tsv`.
 
+## Choosing how hard to enforce
+
+The scored ascent can hold the firm NOE edges two ways: **hard** (a move that
+puts a firm pair on a non-contact is refused) or **soft** (only the 1/r⁶ reward
+speaks). MAUS's own pruning already used those edges jointly, so re-enforcing
+them in the search adds nothing when they are right — and cripples it when they
+are not. Independently, the ambiguous rows can be folded into the score as
+diluted soft evidence (`_amb`). That gives four regimes, and no dataset announces
+which it needs.
+
+The ambiguous rows decide. Half of them may be used as soft evidence; the other
+half is **held out**, and each finished map is scored by how many held-out rows
+it explains (some candidate pair of the row landing on a real contact). No truth
+is involved. Hard enforcement stays the default: a rival needs a lead of
+`SWITCH_MARGIN` = 5 points to displace it, because the held-out score is itself
+noisy — swept over 7 targets × 4 noise draws, below ~4 points the selector
+chases noise (one dataset lost 20 points) and above ~6 it stops firing.
+
+Across 6 noise draws × 7 targets, against always enforcing:
+
+| | hard (ablation) | auto |
+|---|---|---|
+| mean residue-wise | 73.6 | **75.8** |
+| worst change on any dataset | – | −1.5 |
+| seeds where the mean got worse | – | 0/6 |
+
+The gains are concentrated exactly where the hard layer is wrong: real TNF-α
+(+35.2 and +11.8 on two of six draws) and MBP (+11.4, +6.3). Ablate with
+`--regime hard|soft|hard_amb|soft_amb` on `compare_all.py` or `python -m mm assign`.
+
+**Recorded negative result:** applying the same held-out criterion one level
+deeper — picking among the multistart's individual restarts instead of the best
+objective — does *not* work (74.8 vs 75.4 mean, and up to −11.8 on a dataset).
+Roughly 33 restarts land near-tied, and the held-out score cannot separate them;
+it is only informative at the coarse regime level.
+
 ## Layout
 
 ```
 mm/structure.py  mmCIF/PDB parse, multimer chain images, distance-classified graph
 mm/peaks.py      HMQC + 3D (C2,C1,H1) parsing and frequency matching
 mm/engine.py     MAUS SAT option-sets  +  MAGIC 1/r⁶ scored commitment
+                 + held-out ambiguous-row selection of the enforcement regime
 mm/simulate.py   BMRB / shift-table → noisy peak lists (N(0,σ)) + truth key
 mm/__main__.py   `assign` / `simulate` CLI
 ```
