@@ -3,6 +3,7 @@
 Format: 180-byte file header, then 128 bytes per axis, then float32 (big-endian)
 data stored tile by tile. ppm axis reconstructed from sf/sw/center.
 """
+import math
 import struct
 from dataclasses import dataclass
 from pathlib import Path
@@ -47,6 +48,9 @@ def read(path):
     npoints, = struct.unpack('>I', b[8:12])
     tile, = struct.unpack('>I', b[16:20])
     sf, sw, center = struct.unpack('>fff', b[20:32])
+    if not all(map(math.isfinite, (sf, sw, center))) or sf == 0 or sw == 0:
+      raise ValueError(f'{path}: invalid UCSF axis {a} calibration: '
+                       f'sf={sf}, sw={sw}, center={center}')
     axes.append(Axis(nucleus, npoints, tile, sf, sw, center))
 
   buf = np.frombuffer(raw, dtype='>f4', offset=data_off)
