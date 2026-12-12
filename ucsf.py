@@ -47,20 +47,26 @@ def read(path):
     nucleus = b[:8].split(b'\x00')[0].decode('ascii', 'replace')
     npoints, = struct.unpack('>I', b[8:12])
     tile, = struct.unpack('>I', b[16:20])
+    if not npoints or not tile:
+      raise ValueError(f'{path}: invalid UCSF axis {a} size: npoints={npoints}, tile={tile}')
     sf, sw, center = struct.unpack('>fff', b[20:32])
     if not all(map(math.isfinite, (sf, sw, center))) or sf == 0 or sw == 0:
       raise ValueError(f'{path}: invalid UCSF axis {a} calibration: '
                        f'sf={sf}, sw={sw}, center={center}')
     axes.append(Axis(nucleus, npoints, tile, sf, sw, center))
 
-  buf = np.frombuffer(raw, dtype='>f4', offset=data_off)
   ntiles = [-(-ax.npoints // ax.tile) for ax in axes]          # ceil
   tiles = [ax.tile for ax in axes]
   padded = [nt * t for nt, t in zip(ntiles, tiles)]
+  count = math.prod(padded)
+  available = len(raw) - data_off
+  if available < 4 * count:
+    raise ValueError(f'{path}: truncated UCSF tiles: expected {4 * count} bytes, got {available}')
+  buf = np.frombuffer(raw, dtype='>f4', count=count, offset=data_off)
   # file layout: tile-grid in C order; within a tile, C order over tile axes.
   # reshape to (nt0,nt1,..., t0,t1,...) then transpose to interleave.
   shp = ntiles + tiles
-  arr = buf[:int(np.prod(padded))].reshape(shp)
+  arr = buf.reshape(shp)
   # move each tile axis next to its grid axis: (nt0,t0,nt1,t1,...)
   perm = []
   for i in range(ndim):
