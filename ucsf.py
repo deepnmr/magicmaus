@@ -29,8 +29,16 @@ def read(path):
   """Return (data ndarray [axis0, axis1, ...], [Axis,...]).  data indexed in the
   file's axis order (axis 0 = first / w1)."""
   raw = Path(path).read_bytes()
-  assert raw[:8] == b'UCSF NMR', 'not a UCSF file'
+  if raw[:8] != b'UCSF NMR':
+    raise ValueError(f'{path}: not a UCSF file')
+  if len(raw) < 180:
+    raise ValueError(f'{path}: truncated UCSF file header')
   ndim = raw[10]
+  if ndim == 0:
+    raise ValueError(f'{path}: UCSF spectrum has no axes')
+  data_off = 180 + 128 * ndim
+  if len(raw) < data_off:
+    raise ValueError(f'{path}: truncated UCSF axis headers')
   axes = []
   for a in range(ndim):
     off = 180 + 128 * a
@@ -41,7 +49,6 @@ def read(path):
     sf, sw, center = struct.unpack('>fff', b[20:32])
     axes.append(Axis(nucleus, npoints, tile, sf, sw, center))
 
-  data_off = 180 + 128 * ndim
   buf = np.frombuffer(raw, dtype='>f4', offset=data_off)
   ntiles = [-(-ax.npoints // ax.tile) for ax in axes]          # ceil
   tiles = [ax.tile for ax in axes]
